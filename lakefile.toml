@@ -1,0 +1,25 @@
+name = "lean-dbspmini"
+version = "0.1.0"
+license = "Apache-2.0"
+description = "Incremental queries whose correctness proofs cover the code that runs"
+defaultTargets = ["DBSPmini", "Tests", "rules", "tests", "bench"]
+testDriver = "tests"
+
+[[lean_lib]]
+name = "DBSPmini"
+
+[[lean_lib]]
+name = "Tests"
+globs = ["Tests.Audit"]
+
+[[lean_exe]]
+name = "rules"
+root = "Examples.Rules"
+
+[[lean_exe]]
+name = "tests"
+root = "Tests.Main"
+
+[[lean_exe]]
+name = "bench"
+root = "Bench.Main"
