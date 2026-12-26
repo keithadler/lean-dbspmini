@@ -172,9 +172,11 @@ many, so push rows together.
   intact. An interrupted write may also leave a temporary snapshot beside it
   (for example, `data.dbsp.abc123`). Reopening ignores these files.
   Only remove a leftover once you know it belongs to the interrupted write.
-- Keep the file and its directory in place while open. Compaction checks that the
-  name still points to the locked file before replacing it, but another process
-  could change the name between that check and the rename.
+- Leave the file and its directory alone while open. Before a push, sync or
+  compaction, the engine checks that the path still names the same file with the
+  expected length. If the check fails, saving stops until you reopen the file.
+  This cannot detect edits in place that preserve the length or changes made
+  between a check and a write.
 - The file holds the rows pushed, not the result. Any query over exactly the same tables
   can open it, but only one at a time.
 - A damaged file is refused, not guessed at. The exception is damage to the very last

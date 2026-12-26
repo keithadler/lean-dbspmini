@@ -156,6 +156,40 @@ class Files(Saving):
         with t.start(moved) as live:
             self.assertEqual(live.rows(), {("a", 1): 1})
 
+    def test_replaced_file_rejects_push(self):
+        with t.start(self.path) as live:
+            live.push(insert={t: [("a", 1)]})
+            replacement = self.folder / "replacement"
+            replacement.write_bytes(self.path.read_bytes())
+            replacement.replace(self.path)  # same length, different file
+            with self.assertRaisesRegex(Error, "cannot save"):
+                live.push(insert={t: [("b", 2)]})
+            self.assertEqual(live.rows(), {("a", 1): 1})
+        self.assertEqual(self.rows(), {("a", 1): 1})
+
+    def test_size_change_while_open(self):
+        for action in ("push", "sync", "compact"):
+            for grow in (False, True):
+                with self.subTest(action=action, grow=grow):
+                    self.path.unlink(missing_ok=True)
+                    with t.start(self.path, sync=False) as live:
+                        live.push(insert={t: [("a", 1)]})
+                        content = self.path.read_bytes()
+                        changed = content + b"extra" if grow else content[:-1]
+                        self.path.write_bytes(changed)
+                        with self.assertRaisesRegex(Error, "cannot save"):
+                            if action == "push":
+                                live.push(insert={t: [("b", 2)]})
+                            else:
+                                getattr(live, action)()
+                        self.assertEqual(self.path.read_bytes(), changed)
+                        self.assertEqual(live.rows(), {("a", 1): 1})
+                        # Restoring the length cannot prove the contents are intact.
+                        self.path.write_bytes(content)
+                        with self.assertRaises(Error):
+                            live.push(insert={t: [("b", 2)]})
+                    self.assertEqual(self.rows(), {("a", 1): 1})
+
     def test_other_tables(self):
         self.write([("a", 1)])
         content = self.path.read_bytes()

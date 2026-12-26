@@ -19,6 +19,8 @@ static const char magic[8] = {'D', 'B', 'S', 'P', 'M', 'I', 'N', 'I'};
 struct journal {
   char *path, *tables;
   int fd, sync, broken;
+  dev_t device;
+  ino_t inode;
   pid_t owner; /* a forked child shares the file and its lock, so it must not write */
   uint64_t start, end, synced; /* first record, end of the last, known to be on disk */
 };
@@ -227,21 +229,35 @@ static int read_all(journal *j, uint64_t size, int opening, journal_reader *read
   return 0;
 }
 
+/* A lock stays with the open file even if its name is reused. A write at
+ * the old end could also overwrite new bytes or leave a hole after truncation. */
+static int check_target(journal *j) {
+  struct stat named;
+  if (lstat(j->path, &named) == 0) {
+    if (named.st_dev == j->device && named.st_ino == j->inode &&
+        (uint64_t)named.st_size == j->end) return 0;
+    errno = ESTALE;
+  }
+  j->broken = 1;
+  return -1;
+}
+
+static int usable(journal *j, char **error) {
+  if (j->owner != getpid())
+    return fail(error, "'%s' belongs to the process that opened it, not to its fork", j->path);
+  if (j->broken) return fail(error, "cannot save to '%s'; open it again", j->path);
+  if (check_target(j)) return fail(error, "cannot save to '%s': %s", j->path, strerror(errno));
+  return 0;
+}
+
 int journal_each(journal *j, journal_reader *reader, void *ctx, char **error) {
+  if (usable(j, error)) return -1;
   return read_all(j, j->end, 0, reader, ctx, error);
 }
 
 /* ---- Writing ---- */
 
-static int usable(journal *j, char **error) {
-  if (j->owner != getpid())
-    return fail(error, "'%s' belongs to the process that opened it, not to its fork", j->path);
-  if (!j->broken) return 0;
-  return fail(error, "an earlier write to '%s' failed; open it again", j->path);
-}
-
-int journal_sync(journal *j, char **error) {
-  if (usable(j, error)) return -1;
+static int sync_checked(journal *j, char **error) {
   if (j->synced == j->end) return 0;
   if (flush(j->fd)) {
     /* What is on the disk is now unknown, and trying again could wrongly succeed. */
@@ -250,6 +266,11 @@ int journal_sync(journal *j, char **error) {
   }
   j->synced = j->end;
   return 0;
+}
+
+int journal_sync(journal *j, char **error) {
+  if (usable(j, error)) return -1;
+  return sync_checked(j, error);
 }
 
 int journal_append(journal *j, const uint8_t *change, size_t len, char **error) {
@@ -265,7 +286,7 @@ int journal_append(journal *j, const uint8_t *change, size_t len, char **error) 
     return fail(error, "cannot save to '%s': %s", j->path, strerror(e));
   }
   j->end += RECORD_HEADER + len;
-  return j->sync ? journal_sync(j, error) : 0;
+  return j->sync ? sync_checked(j, error) : 0;
 }
 
 /* Takes the lock that keeps other processes, and other queries in this one, out. */
@@ -277,19 +298,17 @@ static int lock_file(int fd) {
 
 /* The lock follows the inode, not the name. Check both names before rename,
  * and check the temporary name again before cleanup. */
-static int check_name(int fd, const char *path) {
-  struct stat held, named;
-  if (fstat(fd, &held) || lstat(path, &named)) return -1;
-  if (held.st_dev == named.st_dev && held.st_ino == named.st_ino) return 0;
+static int check_name(int fd, const char *path, struct stat *held) {
+  struct stat named;
+  if (fstat(fd, held) || lstat(path, &named)) return -1;
+  if (held->st_dev == named.st_dev && held->st_ino == named.st_ino) return 0;
   errno = ESTALE;
   return -1;
 }
 
 int journal_replace(journal *j, const uint8_t *change, size_t len, char **error) {
   if (usable(j, error)) return -1;
-  if (check_name(j->fd, j->path))
-    return fail(error, "cannot save to '%s': %s", j->path, strerror(errno));
-  struct stat old;
+  struct stat old, replacement;
   size_t tables = strlen(j->tables), start = FILE_HEADER + tables;
   uint8_t *h = grab(start + RECORD_HEADER);
   memcpy(h, magic, 8);
@@ -305,12 +324,12 @@ int journal_replace(journal *j, const uint8_t *change, size_t len, char **error)
   if (fd < 0 || fstat(j->fd, &old) || lock_file(fd) ||
       write_at(fd, h, head, 0) || write_at(fd, change, len, head) ||
       fchmod(fd, old.st_mode & 0777) || flush(fd) ||
-      check_name(fd, temporary) || check_name(j->fd, j->path) ||
+      check_name(fd, temporary, &replacement) || check_target(j) ||
       rename(temporary, j->path)) {
     int e = errno;
     free(h);
     if (fd >= 0) {
-      if (!check_name(fd, temporary)) unlink(temporary);
+      if (!check_name(fd, temporary, &replacement)) unlink(temporary);
       close(fd);
     }
     free(temporary);
@@ -320,6 +339,8 @@ int journal_replace(journal *j, const uint8_t *change, size_t len, char **error)
   free(h);
   close(j->fd);
   j->fd = fd;
+  j->device = replacement.st_dev;
+  j->inode = replacement.st_ino;
   j->start = start;
   j->end = j->synced = head + len;
   if (flush_folder(j->path)) {
@@ -404,6 +425,8 @@ journal *journal_open(const char *path, const char *tables, int sync, journal_re
   journal *j = grab(sizeof *j);
   memset(j, 0, sizeof *j);
   j->fd = fd;
+  j->device = st.st_dev;
+  j->inode = st.st_ino;
   j->owner = getpid();
   j->sync = sync;
   j->tables = join(tables, "");
