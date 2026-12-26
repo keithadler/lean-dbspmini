@@ -22,6 +22,13 @@ jobs:
         run: lake env lean Tests/Regions.lean
       - name: Test the C, Python and Rust bindings
         run: bindings/test.sh
+      - name: Verify Cargo package and build Rust starter
+        run: bindings/rust/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rust-${{ matrix.os }}
+          path: bindings/rust/target/dbspmini-*.tar.gz
+          if-no-files-found: error
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -68,6 +75,18 @@ jobs:
         with:
           name: wheel-${{ matrix.wheel }}
           path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: rust-${{ matrix.wheel }}
+          path: rust-dist
+      - name: Run the Rust starter without Lean or a network dependency
+        run: |
+          ! command -v lean
+          tar -xzf rust-dist/*.tar.gz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/revenue"
+          cargo run --locked --offline
+          ./target/debug/revenue
+          cargo test --locked --offline --manifest-path dbspmini/Cargo.toml
       - name: Install and test
         run: |
           ! command -v lean

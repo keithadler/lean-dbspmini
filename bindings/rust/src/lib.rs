@@ -1,12 +1,12 @@
-//! Incremental queries, computed by a proved engine written in Lean.
+//! Incremental queries with a Lean proof of equivalence to full recomputation.
 //!
 //! ```
-//! use dbspmini::{row, Change, Live};
+//! use dbspmini::{query, row, Change, Live};
 //!
-//! let mut live = Live::open(
-//!     "(query (tables (table orders (customer int) (amount int)))
-//!        (sum (table orders) (customer) amount total))",
-//! )?;
+//! let mut live = Live::open(query! {
+//!     orders(customer: int, amount: int);
+//!     => orders.sum([customer], amount, total)
+//! })?;
 //! let mut change = Change::new();
 //! change.insert("orders", row![1, 25]).insert("orders", row![1, 10]);
 //! let changed = live.push(&change)?;
@@ -15,13 +15,17 @@
 //! # Ok::<(), dbspmini::Error>(())
 //! ```
 //!
-//! The query text is described in `bindings/README.md`.
+//! See [`query!`] for the shorthand and the
+//! [binding guide](https://github.com/keithadler/lean-dbspmini/blob/main/bindings/README.md)
+//! for the complete text syntax, persistence and proof boundary.
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::fmt;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::{null_mut, NonNull};
+
+mod query;
 
 mod sys {
     use super::*;

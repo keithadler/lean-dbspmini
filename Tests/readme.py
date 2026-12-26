@@ -24,6 +24,11 @@ def run(command, code, suffix, folder=root):
     return out
 
 
+# CI runs this example from the packaged Rust starter as well.
+rust = (root / "bindings/rust/examples/revenue.rs").read_text("utf-8")
+for page in ("README.md", "bindings/rust/README.md"):
+    assert "```rust\n" + rust + "```" in (root / page).read_text("utf-8"), page
+
 for page in ("README.md", "docs/guide.md"):
     python = "".join(re.findall(r"```python\n(.*?)```", (root / page).read_text("utf-8"), re.S))
     want = [l.split("  # ", 1)[1].strip() for l in python.splitlines() if l.lstrip().startswith("print(")]
@@ -49,7 +54,7 @@ def anchors(file):
     return {re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in heads}
 
 
-for page in ("README.md", "CHANGELOG.md", "docs/guide.md", "bindings/README.md"):
+for page in ("README.md", "CHANGELOG.md", "docs/guide.md", "bindings/README.md", "bindings/rust/README.md"):
     for link in re.findall(r"\]\((?!https?:)([^)]+)\)", (root / page).read_text("utf-8")):
         path, _, anchor = link.partition("#")
         target = (root / page).parent / path if path else root / page

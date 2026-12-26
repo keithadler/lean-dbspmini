@@ -1,16 +1,62 @@
 # lean-dbspmini
 
-**Queries that update themselves when the data changes, with a machine-checked
-proof that the code you run gives the right answer.**
+**Incremental queries for Rust, Python, Lean and C.** Push inserts and deletions
+and get back only the rows that changed. Lean proves that the incremental engine
+agrees with recomputing the query from scratch after every change.
 
-Ask a question about your data once. When a row is added or deleted, you get back
-just the part of the answer that changed, in microseconds, instead of computing it
-all again. Usually that speed is paid for in subtle bugs: totals that drift, rows
-that never go away. Here, Lean will not build a query unless its incremental code
-is proved to agree with recomputing from scratch.
+## Try it in Rust
 
-Use it from Lean, Python, Rust or C. The [guide](docs/guide.md) shows every feature with an
-example.
+For an offline starter, open a successful [CI run](https://github.com/keithadler/lean-dbspmini/actions/workflows/ci.yml)
+and download the Rust artifact for your platform. Choose `rust-macos-15` for
+Apple silicon, `rust-ubuntu-22.04` for Linux x86-64 or `rust-ubuntu-22.04-arm`
+for Linux ARM64. Extract the archive inside the download, enter `revenue/`
+and run `cargo run --locked --offline`. This path needs Rust and a linker.
+
+**Build from source.** With Rust, [elan](https://lean-lang.org/install/) and a C compiler installed,
+run this from the repository. Cargo builds the pinned Lean engine on first use.
+
+```sh
+cargo run --manifest-path bindings/rust/Cargo.toml --example revenue
+```
+
+```rust
+use dbspmini::{query, row, Change, Live};
+
+fn main() -> Result<(), dbspmini::Error> {
+    let mut revenue = Live::open(query! {
+        orders(customer: int, amount: int);
+        customers(customer: int, region: str);
+        => orders.join(customers, customer).sum([region], amount, revenue)
+    })?;
+
+    let mut batch = Change::new();
+    batch
+        .insert("customers", row![1, "west"])
+        .insert("orders", row![1, 25])
+        .insert("orders", row![1, 10]);
+    revenue.push(&batch)?;
+    assert_eq!(revenue.rows()[0].values, row!["west", 35]);
+
+    let changed = revenue.push(Change::new().delete("orders", row![1, 25]))?;
+    assert_eq!(changed.len(), 2);
+    for change in changed {
+        println!("{:?} {:+}", change.values, change.count().unwrap());
+    }
+    assert_eq!(revenue.rows()[0].values, row!["west", 10]);
+    Ok(())
+}
+```
+
+Deleting one order removes the old west total of 35 and adds the new total of 10.
+The two rows can arrive in either order. The [Rust guide](bindings/rust/README.md)
+covers installation, the offline starter and deployment.
+See the [proof boundary](bindings/README.md#what-is-proved-and-what-is-tested)
+and [benchmarks](bindings/README.md#speed) for what the engine guarantees and costs.
+
+## Try it in Python
+
+From the same checkout, run `bindings/build.sh`, then
+`PYTHONPATH=bindings/python python3`. Paste this example into the interpreter.
 
 ```python
 from dbspmini import table
@@ -27,27 +73,12 @@ changed = live.push(delete={orders: [(1, 25)]})
 print(sorted(changed))  # [(('west', 10), 1), (('west', 35), -1)]
 ```
 
-The last line reads: the row `('west', 10)` appeared and `('west', 35)` went away.
+The [guide](docs/guide.md) walks through the operators. The [bindings guide](bindings/README.md)
+covers C and the full query language.
 
-## Quick start
+## Try it in Lean
 
-You need [Lean](https://lean-lang.org/install/) to build. For Python, Rust or C you
-also need a C compiler, and the library you get then runs without Lean.
-
-**Python**, from this folder:
-
-```bash
-bindings/build.sh
-```
-
-```bash
-PYTHONPATH=bindings/python python3
-```
-
-Then paste the example above. Rust, C and the full query language are covered in the
-[bindings guide](bindings/README.md).
-
-**Lean**: add the library to your `lakefile.toml` and use the Lean version in
+Add the library to your `lakefile.toml` and use the Lean version in
 [`lean-toolchain`](lean-toolchain). It has no other dependencies.
 
 ```toml
@@ -130,7 +161,7 @@ In words: whatever changes arrive, in whatever order, the answer in memory has e
 row exactly as often as a full recomputation would. `Live.push_change` says the same
 of each reported change.
 
-There is no `sorry`, no custom axiom and no `unsafe` in the library. The build fails
+There is no `sorry`, no custom axiom and no `unsafe` in the Lean library. The build fails
 if one of the audited theorems starts to depend on a new axiom
 ([`Tests/Audit.lean`](Tests/Audit.lean)).
 

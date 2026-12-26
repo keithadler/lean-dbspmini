@@ -2,7 +2,8 @@
 
 One library, `libdbspmini`, holds the proved engine and a small C interface. Lean's
 runtime comes with it: inside the library on macOS, in a second file on Linux.
-Programs that use it do not need Lean. Building it does.
+Programs that use it do not need Lean. Building it does. Rust users can
+[let Cargo handle the build](#rust) or use the prebuilt starter.
 
 ```bash
 bindings/build.sh   # writes bindings/lib/libdbspmini.dylib or .so
@@ -11,6 +12,11 @@ bindings/build.sh   # writes bindings/lib/libdbspmini.dylib or .so
 ```bash
 bindings/test.sh    # builds, tests every binding, and checks that they agree
 ```
+
+To make a Rust distribution from a clean checkout, run `bindings/build.sh`
+and then `bindings/rust/package.sh`. The latter verifies the source crate and
+writes a platform archive to `bindings/rust/target/`. CI tests the extracted
+starter in a separate job without Lean.
 
 ## Python
 
@@ -36,19 +42,25 @@ Queries have `where`, `select`, `join`, `union`, `minus`, `distinct`, `reach`,
 
 ## Rust
 
-```rust
-use dbspmini::{row, Change, Live};
+From the repository, run
+`cargo run --manifest-path bindings/rust/Cargo.toml --example revenue`.
+The [Rust guide](rust/README.md) covers dependencies and deployment.
 
-let mut live = Live::open("(query (tables (table orders (customer int) (amount int)))
-                             (sum (table orders) (customer) amount total))")?;
+```rust
+use dbspmini::{query, row, Change, Live};
+
+let mut live = Live::open(query! {
+    orders(customer: int, amount: int);
+    => orders.sum([customer], amount, total)
+})?;
 let mut change = Change::new();
 change.insert("orders", row![1, 25]).insert("orders", row![1, 10]);
-let changed = live.push(&change)?;   // one row: 1, 35
+let changed = live.push(&change)?;
+assert_eq!(changed[0].values, row![1, 35]);
 ```
 
-Depend on `bindings/rust` by path. `DBSPMINI_LIB_DIR` overrides where the library
-is looked for. Your program must also find it when it runs: add an rpath in your
-own build script from `DEP_DBSPMINI_LIB_DIR`, or install the library system-wide.
+`query!` builds a static string. Use `Live::open` or `Live::open_file` with
+that string or with the [full query syntax](#query-text) below.
 
 ## C
 
@@ -119,7 +131,19 @@ is short enough to read.
 
 ## Speed
 
-Revenue per region, one order changed, on Apple silicon (`bench.py` and
+Run `cargo run --release --example bench` in `bindings/rust`. It replaces one
+order amount at a time, averages 10,000 changes per size, and checks every final
+regional total. On one local Apple silicon run with a million orders, the
+engine took **4.2 µs** per change, a specialized Rust update took **50.5 ns**
+and full Rust recomputation took **24.06 ms**. The first engine load took 1.23 s.
+
+The specialized loop knows the old amount and uses fixed customer assignments.
+It looks up the region in one hash map and updates the total in another. The
+engine processes a delete and insert through the binding and maintains the
+join for changes on either side. These times exclude disk persistence.
+
+
+Earlier measurements of the same query on Apple silicon (`bench.py` and
 `cargo run --release --example bench`):
 
 | orders | change, Rust | change, Python | first load, Rust | first load, Python | from scratch, plain Rust | from scratch, plain Python |
