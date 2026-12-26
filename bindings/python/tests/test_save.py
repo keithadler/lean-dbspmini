@@ -289,6 +289,81 @@ class Crashes(Saving):
                 self.assertEqual(os.listdir(self.folder), ["data"])
                 start = len(got)
 
+    def test_killed_before_delta_applied(self):
+        """Killed after push returns, before the application applies the change to a view of
+        its own: that view is one change behind and the change is not reported again.
+        Rebuilt from rows() on reopening, it is what computing from scratch gives."""
+        rng = random.Random(5)
+        view_path = Path(str(self.path) + ".view")
+        bag, pushed = {}, []  # the rows of t, and every change whose push returned
+
+        def from_scratch(changes):
+            rows, sums = {}, {}
+            for insert, delete in changes:
+                for row in insert:
+                    rows[row] = rows.get(row, 0) + 1
+                for row in delete:
+                    rows[row] -= 1
+            for (k, v), count in rows.items():
+                if count:
+                    sums[k] = sums.get(k, 0) + v * count
+            return {(k, s): 1 for k, s in sums.items()}
+
+        for _ in range(8):
+            p = self.child(
+                "import ast, os\n"
+                "live = total.start(path, sync=True)\n"
+                "view = live.rows()\n"  # the rule: on opening, the view comes from rows()
+                "def save():\n"
+                "    with open(path + '.tmp', 'w') as f: f.write(repr(view))\n"
+                "    os.replace(path + '.tmp', path + '.view')\n"
+                "save()\n"
+                "print('ready', flush=True)\n"
+                "while True:\n"
+                "    insert, delete = ast.literal_eval(sys.stdin.readline())\n"
+                "    changed = live.push(insert={t: insert}, delete={t: delete})\n"
+                "    print('pushed', flush=True)\n"
+                "    sys.stdin.readline()\n"  # killed here, or told to go on
+                "    for row, count in changed:\n"
+                "        view[row] = view.get(row, 0) + count\n"
+                "        if not view[row]: del view[row]\n"
+                "    save()\n"
+                "    print('applied', flush=True)\n",
+                stdin=subprocess.PIPE)
+            self.assertEqual(p.stdout.readline(), b"ready\n")
+            self.assertEqual(eval(view_path.read_text()), from_scratch(pushed))
+            n = rng.randint(1, 20)
+            for i in range(n):
+                last = i == n - 1
+                held = [row for row, count in bag.items() if count]
+                if held and not last and rng.random() < 0.3:
+                    change = ([], [rng.choice(held)])
+                    bag[change[1][0]] -= 1
+                else:  # the last change of a round always changes the answer
+                    change = ([(rng.choice("abc"), rng.randint(1, 9))], [])
+                    bag[change[0][0]] = bag.get(change[0][0], 0) + 1
+                p.stdin.write(repr(change).encode() + b"\n")
+                p.stdin.flush()
+                self.assertEqual(p.stdout.readline(), b"pushed\n")
+                pushed.append(change)
+                if not last:
+                    p.stdin.write(b"\n")
+                    p.stdin.flush()
+                    self.assertEqual(p.stdout.readline(), b"applied\n")
+            p.send_signal(signal.SIGKILL)
+            p.stdin.close()
+            p.stdout.close()
+            p.wait()
+            # The application's own view missed the last change.
+            self.assertEqual(eval(view_path.read_text()), from_scratch(pushed[:-1]))
+            self.assertNotEqual(from_scratch(pushed[:-1]), from_scratch(pushed))
+            # The file did not. Reopening reports nothing again: rows() is all there is.
+            self.assertEqual(self.rows(total), from_scratch(pushed))
+            with total.start() as memory:
+                for insert, delete in pushed:
+                    memory.push(insert={t: insert}, delete={t: delete})
+                self.assertEqual(memory.rows(), from_scratch(pushed))
+
     def test_disk_full(self):
         """A change that does not fit is refused, and the query carries on without it."""
         p = self.child(
