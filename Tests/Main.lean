@@ -121,6 +121,10 @@ def check (name : String) (b : Bool) : IO Nat := do
 def main : IO UInt32 := do
   IO.setRandSeed 20261225
   let mut bad := 0
+  -- Scanning a large batch must not need a deep stack.
+  let large : Batch Nat := (3, 4) :: List.replicate 500000 (7, -2)
+  bad := bad + (← check "large batch weight" (Batch.weight large 7 == -1000000))
+  bad := bad + (← check "large batch weighted sum" (Batch.lsum Int.ofNat large == -6999988))
   -- Answers worked out by hand.
   let x : In := ([((1, 10), 1), ((1, 20), 2), ((2, 5), 1)], [((1, 3), 1), ((3, 9), 1)])
   bad := bad + (← check "join, by hand"

@@ -25,6 +25,32 @@ def lsum (g : α → Int) : Batch α → Int
   | [] => 0
   | (x, w) :: b => g x * w + lsum g b
 
+-- Keep the recursive equations for proofs, but scan in constant stack space at runtime.
+private def weightTR [DecidableEq α] (b : Batch α) (a : α) : Int :=
+  b.foldl (fun n r => if r.1 = a then n + r.2 else n) 0
+
+@[csimp] private theorem weight_eq_weightTR : @weight = @weightTR := by
+  funext α inst b a
+  suffices ∀ n : Int, b.foldl (fun n r => if r.1 = a then n + r.2 else n) n =
+      n + weight b a by simpa [weightTR] using (this 0).symm
+  induction b with
+  | nil => simp [weight]
+  | cons r b ih =>
+    intro n
+    simp only [List.foldl_cons, ih, weight]
+    split <;> simp [Int.add_assoc]
+
+private def lsumTR (g : α → Int) (b : Batch α) : Int :=
+  b.foldl (fun n r => n + g r.1 * r.2) 0
+
+@[csimp] private theorem lsum_eq_lsumTR : @lsum = @lsumTR := by
+  funext α g b
+  suffices ∀ n : Int, b.foldl (fun n r => n + g r.1 * r.2) n =
+      n + lsum g b by simpa [lsumTR] using (this 0).symm
+  induction b with
+  | nil => simp [lsum]
+  | cons r b ih => simp [ih, lsum, Int.add_assoc]
+
 /-- Multiply every weight by `c`. -/
 def scale (c : Int) (b : Batch α) : Batch α := b.map fun r => (r.1, c * r.2)
 
