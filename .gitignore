@@ -2,3 +2,6 @@
 bindings/lib/
 bindings/rust/target/
 __pycache__/
+bindings/python/build/
+bindings/python/dist/
+*.egg-info/

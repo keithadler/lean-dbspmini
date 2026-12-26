@@ -3,6 +3,8 @@
 # runtime and the C interface in one file. Users of the library need no Lean.
 set -eu
 cd "$(dirname "$0")/.."
+# The oldest macOS the library runs on, and the oldest it is tested on.
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 lake build DBSPmini:static DBSPminiFFI:static
 out=bindings/lib
 lean=$(lake env lean --print-prefix)
@@ -29,4 +31,7 @@ esac
 # shellcheck disable=SC2086
 ${CC:-cc} -shared -o "$out/$lib" "$out/shim.o" $archives -L"$lean/lib/lean" -L"$lean/lib" $link
 rm -f "$out/shim.o" "$out/exports"
+# The library contains Lean's runtime and the libraries it uses, such as GMP.
+cp "$lean/LICENSE" "$out/LICENSE-Lean"
+cp "$lean/LICENSES" "$out/LICENSES-Lean-runtime"
 echo "built $out/$lib"

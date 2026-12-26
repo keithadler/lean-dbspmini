@@ -1,10 +1,17 @@
 name: CI
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-14]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: leanprover/lean-action@v1
@@ -13,3 +20,56 @@ jobs:
           test: true
       - name: Test the C, Python and Rust bindings
         run: bindings/test.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the Python package
+        working-directory: bindings/python
+        run: |
+          pip install build
+          python -m build --wheel
+      - name: Mark which Linux systems it runs on
+        if: runner.os == 'Linux'
+        working-directory: bindings/python
+        run: |
+          pip install auditwheel patchelf
+          auditwheel show dist/*.whl
+          auditwheel repair -w repaired dist/*.whl
+          rm dist/*.whl && mv repaired/*.whl dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.os }}
+          path: bindings/python/dist/*.whl
+          if-no-files-found: error
+
+  # Installs the package where there is no Lean, and runs the Python tests on it.
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, wheel: ubuntu-22.04, python: "3.9" }
+          - { os: ubuntu-24.04, wheel: ubuntu-22.04, python: "3.13" }
+          - { os: ubuntu-24.04-arm, wheel: ubuntu-22.04-arm, python: "3.13" }
+          - { os: macos-14, wheel: macos-14, python: "3.13" }
+          - { os: macos-15, wheel: macos-14, python: "3.13" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel-${{ matrix.wheel }}
+          path: dist
+      - name: Install and test
+        run: |
+          ! command -v lean
+          python -m pip install dist/*.whl
+          # Away from the source, so that only the installed package can be found.
+          mkdir "$RUNNER_TEMP/t" && cp -R bindings/python/tests "$RUNNER_TEMP/t"
+          cd "$RUNNER_TEMP/t"
+          python -c "import dbspmini; print(dbspmini.__file__)"
+          python -m unittest discover -v -s tests -t .
