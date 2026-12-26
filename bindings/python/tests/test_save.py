@@ -301,6 +301,35 @@ class Damage(Saving):
             live.push(insert={t: [("n", 1)]})  # as long as the change that was cut off
         self.assertEqual(self.rows(), {("a", 1): 1, ("n", 1): 1})
 
+    def test_damaged_snapshot_is_not_discarded(self):
+        header = self.write(self.changes)[0]
+        with t.start(self.path) as live:
+            live.compact()
+        snapshot = self.path.read_bytes()
+        # The first record holds all the rows. Damage to its header or payload
+        # must leave the file intact for recovery, even before the next push.
+        length = int.from_bytes(snapshot[header:header + 8], "little")
+        for i in range(header, header + 32 + length):
+            damaged = bytearray(snapshot)
+            damaged[i] ^= 1
+            self.path.write_bytes(damaged)
+            with self.assertRaisesRegex(Error, "damaged", msg=str(i)):
+                t.start(self.path)
+            self.assertEqual(self.path.read_bytes(), damaged)
+
+    def test_missing_or_partial_snapshot_marker(self):
+        self.write(self.changes)
+        with t.start(self.path) as live:
+            live.compact()
+        content = self.path.read_bytes()
+        # Removing the entire marker gives the layout written by older versions.
+        for missing in range(33):
+            self.path.write_bytes(content[:len(content) - missing])
+            with t.start(self.path) as live:
+                self.assertEqual(live.rows(), self.states()[-1])
+                live.push(insert={t: [("new", 5)]})
+            self.assertEqual(self.rows(), {**self.states()[-1], ("new", 5): 1})
+
     def test_interrupted_compaction(self):
         self.write(self.changes)
         leftover = self.folder / "data.dbsp.abc123"

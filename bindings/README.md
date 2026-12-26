@@ -179,8 +179,12 @@ many, so push rows together.
   between a check and a write.
 - The file holds the rows pushed, not the result. Any query over exactly the same tables
   can open it, but only one at a time.
-- A damaged file is refused, not guessed at. The exception is damage to the very last
-  change, which looks the same as a crash while writing it: that change is dropped.
+- Recovery refuses a damaged record when a later header confirms it was saved.
+  Otherwise it treats the damaged record and everything after it as an interrupted
+  write and drops them. Compaction now adds a 32-byte empty record after a nonempty
+  snapshot to protect it before the next push. Older snapshots lack this protection
+  until compacted again. Truncation that removes the confirming header can still
+  look like an interrupted write.
 - If the disk is full, the push fails and has no effect. If the disk reports an error
   while flushing, the query stops accepting changes until you open the file again.
 - After a fork, only the process that opened a file can change it.

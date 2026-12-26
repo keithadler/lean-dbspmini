@@ -9,7 +9,9 @@
  * After a crash the file may end in records that never fully reached the disk. They
  * are dropped. A record that did reach the disk and is now unreadable is damage, and
  * the file is refused rather than opened with data missing. `synced` tells the two
- * apart: a later record that says the bad one was on the disk proves damage. */
+ * apart: a later record that says the bad one was on the disk proves damage.
+ * Compaction follows a nonempty snapshot with an empty record whose synced
+ * offset covers the snapshot. Both are flushed together before rename. */
 #ifndef DBSPMINI_JOURNAL_H
 #define DBSPMINI_JOURNAL_H
 #include <stddef.h>
@@ -30,7 +32,7 @@ int journal_each(journal *, journal_reader *, void *ctx, char **error);
  * sure of, every later call fails, and the file has to be opened again. */
 int journal_append(journal *, const uint8_t *change, size_t len, char **error);
 int journal_sync(journal *, char **error);
-/* Replaces all changes by one. A crash leaves either the old file or the new one. */
+/* Replaces all changes with a snapshot. A crash leaves either the old file or the new one. */
 int journal_replace(journal *, const uint8_t *change, size_t len, char **error);
 void journal_close(journal *);
 #endif

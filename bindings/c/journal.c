@@ -318,12 +318,17 @@ int journal_replace(journal *j, const uint8_t *change, size_t len, char **error)
   memcpy(h + FILE_HEADER, j->tables, tables);
   if (len) put_header(h + start, change, len, start, start);
   size_t head = start + (len ? RECORD_HEADER : 0);
+  /* A snapshot is published only after flush. An empty change following it
+   * tells was_on_disk that damage to the snapshot cannot be a torn append. */
+  uint8_t marker[RECORD_HEADER];
+  size_t end = head + len, tail = len ? sizeof marker : 0;
+  if (len) put_header(marker, NULL, 0, end, end);
   char *temporary = join(j->path, ".dbsp.XXXXXX");
   int fd = mkostemp(temporary, O_CLOEXEC);
   /* The new file is locked before it takes the old one's name. */
   if (fd < 0 || fstat(j->fd, &old) || lock_file(fd) ||
       write_at(fd, h, head, 0) || write_at(fd, change, len, head) ||
-      fchmod(fd, old.st_mode & 0777) || flush(fd) ||
+      write_at(fd, marker, tail, end) || fchmod(fd, old.st_mode & 0777) || flush(fd) ||
       check_name(fd, temporary, &replacement) || check_target(j) ||
       rename(temporary, j->path)) {
     int e = errno;
@@ -342,7 +347,7 @@ int journal_replace(journal *j, const uint8_t *change, size_t len, char **error)
   j->device = replacement.st_dev;
   j->inode = replacement.st_ino;
   j->start = start;
-  j->end = j->synced = head + len;
+  j->end = j->synced = end + tail;
   if (flush_folder(j->path)) {
     j->broken = 1;
     return fail(error, "cannot save to '%s': %s", j->path, strerror(errno));
