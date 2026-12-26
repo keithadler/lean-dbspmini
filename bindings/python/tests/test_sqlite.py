@@ -42,6 +42,7 @@ class SQLite(unittest.TestCase):
         for seed in range(4):
             rng = random.Random(seed)
             db = sqlite3.connect(":memory:")
+            self.addCleanup(db.close)
             db.executescript('CREATE TABLE a (k, s, v); CREATE TABLE b (k, w);'
                              'CREATE TABLE e ("from", "to"); CREATE TABLE r (tag, node);')
             make = {
@@ -79,7 +80,6 @@ class SQLite(unittest.TestCase):
                     want = Counter(db.execute(sql).fetchall())
                     self.assertEqual(live[i].rows(), want, (seed, step, sql))
                     self.assertEqual(seen[i], want, "the reported changes must add up to the result")
-            db.close()
 
 
 if __name__ == "__main__":

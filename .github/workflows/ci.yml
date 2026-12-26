@@ -18,6 +18,8 @@ jobs:
         with:
           build-args: "--wfail"
           test: true
+      - name: Check revenue by region after each benchmark update
+        run: lake env lean Tests/Regions.lean
       - name: Test the C, Python and Rust bindings
         run: bindings/test.sh
       - uses: actions/setup-python@v5
