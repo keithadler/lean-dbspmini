@@ -9,7 +9,8 @@ all again. Usually that speed is paid for in subtle bugs: totals that drift, row
 that never go away. Here, Lean will not build a query unless its incremental code
 is proved to agree with recomputing from scratch.
 
-Use it from Lean, Python, Rust or C.
+Use it from Lean, Python, Rust or C. The [guide](docs/guide.md) shows every feature with an
+example.
 
 ```python
 from dbspmini import table
@@ -143,6 +144,10 @@ A proof also cannot tell you that you asked the right question. That is why each
 definition comes with a short theorem saying what it means: `weight_joinSpec`,
 `weight_reduceSpec`, `weight_distinct_spec`, `weight_min_spec`, `weight_max_spec` and
 `weight_reachSpec`.
+
+The tested part is checked against SQLite: fifteen queries, after each of 1,000 random
+changes. Other tests feed it damaged data, kill it while it writes to disk, and compare
+Python, Rust and C with each other.
 
 ## How fast it is
 

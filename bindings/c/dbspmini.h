@@ -7,6 +7,8 @@
  * on the same query take turns.
  * A single dbspmini must not be closed while another thread is using it, and a
  * dbspmini_change or dbspmini_rows belongs to one thread at a time.
+ * After a fork the child has its own copy of each query, but only the parent can
+ * change one that has a file. Do not fork while another thread is in a call.
  * Running out of memory inside the engine ends the process. */
 #ifndef DBSPMINI_H
 #define DBSPMINI_H

@@ -61,6 +61,12 @@ class Basics(unittest.TestCase):
         for v in (2**63 - 1, -2**63, 2**63, -2**63 - 1):
             self.assertEqual(live.push_counts([(t, (v,), v)]), [((v,), v)])
 
+    def test_any_column_name(self):
+        """Names of Python parameters are ordinary column names."""
+        t = table("t", name=str, columns=int, self=int)
+        q = t.select("name", self=col("columns") + col("self"))
+        self.assertEqual(q.start().push(insert={t: [("a", 1, 2)]}), [(("a", 3), 1)])
+
     def test_unusual_rows(self):
         """Every way a row can be packed must give the same answer."""
         class MyInt(int):

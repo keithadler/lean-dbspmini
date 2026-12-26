@@ -100,7 +100,7 @@ result as replaying them, and `Session.snapshot_correct` that compacting keeps e
 **Tested, not proved:** reading the query text, turning rows into bytes and back,
 and the C, Python and Rust code, including everything about files. The tests cut a file at
 every byte, change every byte, lose random blocks, kill the program while it writes, and
-fill the disk. What each word of the query text means is
+fill the disk. They also compare answers with SQLite and feed in damaged queries and changes. What each word of the query text means is
 *defined* by `Plan.query` in [`Compile.lean`](../DBSPminiFFI/Compile.lean), which
 is short enough to read.
 
@@ -166,6 +166,7 @@ many, so push rows together.
   change, which looks the same as a crash while writing it: that change is dropped.
 - If the disk is full, the push fails and has no effect. If the disk reports an error
   while flushing, the query stops accepting changes until you open the file again.
+- After a fork, only the process that opened a file can change it.
 - Use a local disk. Locks and flushes are not reliable on every network drive.
 
 The format is described in [`journal.h`](c/journal.h).

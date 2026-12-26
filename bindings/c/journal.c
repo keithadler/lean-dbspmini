@@ -16,6 +16,7 @@ static const char magic[8] = {'D', 'B', 'S', 'P', 'M', 'I', 'N', 'I'};
 struct journal {
   char *path, *temporary, *tables;
   int fd, sync, broken;
+  pid_t owner; /* a forked child shares the file and its lock, so it must not write */
   uint64_t start, end, synced; /* first record, end of the last, known to be on disk */
 };
 
@@ -230,6 +231,8 @@ int journal_each(journal *j, journal_reader *reader, void *ctx, char **error) {
 /* ---- Writing ---- */
 
 static int usable(journal *j, char **error) {
+  if (j->owner != getpid())
+    return fail(error, "'%s' belongs to the process that opened it, not to its fork", j->path);
   if (!j->broken) return 0;
   return fail(error, "an earlier write to '%s' failed; open it again", j->path);
 }
@@ -311,7 +314,7 @@ int journal_replace(journal *j, const uint8_t *change, size_t len, char **error)
 void journal_close(journal *j) {
   if (!j) return;
   if (j->fd >= 0) {
-    if (!j->broken && j->synced != j->end) flush(j->fd);
+    if (!j->broken && j->owner == getpid() && j->synced != j->end) flush(j->fd);
     close(j->fd);
   }
   free(j->path);
@@ -382,6 +385,7 @@ journal *journal_open(const char *path, const char *tables, int sync, journal_re
   journal *j = grab(sizeof *j);
   memset(j, 0, sizeof *j);
   j->fd = fd;
+  j->owner = getpid();
   j->sync = sync;
   j->tables = join(tables, "");
   /* Without links, so that replacing the file keeps them, and absolute, so that

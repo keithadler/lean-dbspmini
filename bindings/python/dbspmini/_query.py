@@ -109,7 +109,7 @@ class Query:
         """Keep the rows satisfying a condition."""
         return self._with(f"(filter {self._body} {_expr(condition)._text})")
 
-    def select(self, *columns: str, **computed) -> "Query":
+    def select(self, /, *columns: str, **computed) -> "Query":
         """Choose columns by name, and compute new ones: select("id", total=col("a") * 2)."""
         cols = [f"({_name(c)} {_name(c)})" for c in columns]
         cols += [f"({_name(n)} {_expr(e)._text})" for n, e in computed.items()]
@@ -192,7 +192,7 @@ class Group:
         return self._agg("max", " " + _column_or_expr(value)._text, name)
 
 
-def table(name: str, columns: Mapping[str, type] = {}, **more: type) -> Query:
+def table(name: str, columns: Mapping[str, type] = {}, /, **more: type) -> Query:
     """Declare an input table: table("orders", id=int, city=str).
     Pass a dict for column names that are Python keywords, such as {"from": int}."""
     decl: List[Tuple[str, type]] = [*columns.items(), *more.items()]

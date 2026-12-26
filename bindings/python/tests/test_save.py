@@ -103,6 +103,25 @@ class Files(Saving):
                 live.compact()
         t.start(self.path).close()
 
+    def test_fork(self):
+        """A forked child must not write to its parent's file."""
+        with t.start(self.path) as live:
+            live.push(insert={t: [("a", 1)]})
+            pid = os.fork()
+            if pid == 0:
+                refused = 0
+                for action in (lambda: live.push(insert={t: [("child" * 20, 1)]}), live.compact, live.sync):
+                    try:
+                        action()
+                    except Error:
+                        refused += 1
+                same = live.rows() == {("a", 1): 1}
+                live.close()
+                os._exit(refused if same else 99)
+            self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 3)
+            live.push(insert={t: [("b", 2)]})
+        self.assertEqual(self.rows(), {("a", 1): 1, ("b", 2): 1})
+
     def test_other_files_are_left_alone(self):
         for content in (b"x", b"important notes " * 100, b"DBSPMINI" + b"\xff" * 100):
             self.path.write_bytes(content)
