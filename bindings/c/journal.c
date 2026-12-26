@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* mkostemp on Linux */
+#endif
 #include "journal.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -14,7 +17,7 @@ enum { VERSION = 1, FILE_HEADER = 20, RECORD_HEADER = 32 };
 static const char magic[8] = {'D', 'B', 'S', 'P', 'M', 'I', 'N', 'I'};
 
 struct journal {
-  char *path, *temporary, *tables;
+  char *path, *tables;
   int fd, sync, broken;
   pid_t owner; /* a forked child shares the file and its lock, so it must not write */
   uint64_t start, end, synced; /* first record, end of the last, known to be on disk */
@@ -272,8 +275,20 @@ static int lock_file(int fd) {
   return r;
 }
 
+/* The lock follows the inode, not the name. Check both names before rename,
+ * and check the temporary name again before cleanup. */
+static int check_name(int fd, const char *path) {
+  struct stat held, named;
+  if (fstat(fd, &held) || lstat(path, &named)) return -1;
+  if (held.st_dev == named.st_dev && held.st_ino == named.st_ino) return 0;
+  errno = ESTALE;
+  return -1;
+}
+
 int journal_replace(journal *j, const uint8_t *change, size_t len, char **error) {
   if (usable(j, error)) return -1;
+  if (check_name(j->fd, j->path))
+    return fail(error, "cannot save to '%s': %s", j->path, strerror(errno));
   struct stat old;
   size_t tables = strlen(j->tables), start = FILE_HEADER + tables;
   uint8_t *h = grab(start + RECORD_HEADER);
@@ -284,19 +299,24 @@ int journal_replace(journal *j, const uint8_t *change, size_t len, char **error)
   memcpy(h + FILE_HEADER, j->tables, tables);
   if (len) put_header(h + start, change, len, start, start);
   size_t head = start + (len ? RECORD_HEADER : 0);
-  int fd = open(j->temporary, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  char *temporary = join(j->path, ".dbsp.XXXXXX");
+  int fd = mkostemp(temporary, O_CLOEXEC);
   /* The new file is locked before it takes the old one's name. */
-  if (fd < 0 || fstat(j->fd, &old) || fchmod(fd, old.st_mode & 0777) || lock_file(fd) ||
-      write_at(fd, h, head, 0) || write_at(fd, change, len, head) || flush(fd) ||
-      rename(j->temporary, j->path)) {
+  if (fd < 0 || fstat(j->fd, &old) || lock_file(fd) ||
+      write_at(fd, h, head, 0) || write_at(fd, change, len, head) ||
+      fchmod(fd, old.st_mode & 0777) || flush(fd) ||
+      check_name(fd, temporary) || check_name(j->fd, j->path) ||
+      rename(temporary, j->path)) {
     int e = errno;
     free(h);
     if (fd >= 0) {
+      if (!check_name(fd, temporary)) unlink(temporary);
       close(fd);
-      unlink(j->temporary);
     }
+    free(temporary);
     return fail(error, "cannot save to '%s': %s", j->path, strerror(e));
   }
+  free(temporary);
   free(h);
   close(j->fd);
   j->fd = fd;
@@ -318,7 +338,6 @@ void journal_close(journal *j) {
     close(j->fd);
   }
   free(j->path);
-  free(j->temporary);
   free(j->tables);
   free(j);
 }
@@ -396,8 +415,6 @@ journal *journal_open(const char *path, const char *tables, int sync, journal_re
     journal_close(j);
     return NULL;
   }
-  j->temporary = join(j->path, ".dbspmini-new");
-  unlink(j->temporary); /* left by a crash; nobody else writes it while we hold the lock */
   uint64_t size = (uint64_t)st.st_size;
   int bad;
   if (size == 0) {

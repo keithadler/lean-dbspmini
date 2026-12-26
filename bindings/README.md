@@ -168,7 +168,13 @@ With `sync` on almost all of the time is the disk's, and it is the same for one 
 many, so push rows together.
 
 - The file grows with every change until you call `compact`, which takes about 2.5 s for
-  a million rows, and pushes to that query wait. A crash meanwhile leaves the old file.
+  a million rows, and pushes to that query wait. A crash leaves the old or new file
+  intact. An interrupted write may also leave a temporary snapshot beside it
+  (for example, `data.dbsp.abc123`). Reopening ignores these files.
+  Only remove a leftover once you know it belongs to the interrupted write.
+- Keep the file and its directory in place while open. Compaction checks that the
+  name still points to the locked file before replacing it, but another process
+  could change the name between that check and the rename.
 - The file holds the rows pushed, not the result. Any query over exactly the same tables
   can open it, but only one at a time.
 - A damaged file is refused, not guessed at. The exception is damage to the very last

@@ -133,6 +133,29 @@ class Files(Saving):
                 t.start(self.path)
             self.assertEqual(self.path.read_bytes(), content)
 
+    def test_neighbor_survives_open_and_compaction(self):
+        neighbor = self.folder / "data.dbspmini-new"
+        with t.start(neighbor) as other:
+            other.push(insert={t: [("other", 1)]})
+            with t.start(self.path) as live:
+                live.push(insert={t: [("main", 2)]})
+                live.compact()
+            self.assertEqual(self.rows(), {("main", 2): 1})
+        with t.start(neighbor) as other:
+            self.assertEqual(other.rows(), {("other", 1): 1})
+
+    def test_compact_after_move(self):
+        moved = self.folder / "moved"
+        with t.start(self.path) as live:
+            live.push(insert={t: [("a", 1)]})
+            self.path.rename(moved)
+            self.path.write_bytes(b"important notes")
+            with self.assertRaisesRegex(Error, "cannot save"):
+                live.compact()
+            self.assertEqual(self.path.read_bytes(), b"important notes")
+        with t.start(moved) as live:
+            self.assertEqual(live.rows(), {("a", 1): 1})
+
     def test_other_tables(self):
         self.write([("a", 1)])
         content = self.path.read_bytes()
@@ -246,10 +269,13 @@ class Damage(Saving):
 
     def test_interrupted_compaction(self):
         self.write(self.changes)
-        (self.folder / "data.dbspmini-new").write_bytes(b"half of a file")
+        leftover = self.folder / "data.dbsp.abc123"
+        leftover.write_bytes(b"half of a file")
         with t.start(self.path) as live:
-            self.assertEqual(os.listdir(self.folder), ["data"])
+            self.assertEqual(live.rows(), self.states()[-1])
             live.compact()
+        self.assertEqual(leftover.read_bytes(), b"half of a file")
+        self.assertEqual(set(self.folder.iterdir()), {self.path, leftover})
         self.assertEqual(self.rows(), self.states()[-1])
 
 
@@ -286,7 +312,12 @@ class Crashes(Saving):
                 got = self.rows()
                 self.assertEqual(got, {("a", i): 1 for i in range(len(got))})
                 self.assertIn(len(got) - acknowledged, (0, 1))
-                self.assertEqual(os.listdir(self.folder), ["data"])
+                # A kill before rename may leave an unfinished snapshot.
+                leftovers = set(self.folder.iterdir()) - {self.path}
+                self.assertLessEqual(len(leftovers), 1)
+                for file in leftovers:
+                    self.assertRegex(file.name, r"^data\.dbsp\.[a-zA-Z0-9]{6}$")
+                    file.unlink()
                 start = len(got)
 
     def test_killed_before_delta_applied(self):
