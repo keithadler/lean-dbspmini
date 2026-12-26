@@ -181,6 +181,9 @@ with spent.start("shop.dbspmini") as live:
   or for thousands, so push rows together.
 - `start(path, sync=False)` is about as fast as not saving. A crash of your program still
   loses nothing. A power cut can lose what came after the last `live.sync()`.
+- What `push` returns is reported once and is not saved. If you keep something of your own
+  up to date from it, such as a cache or a second table, a crash can leave that one change
+  behind. After opening a file, build it again from `rows()`.
 - The file keeps every change, so it grows. `compact` shrinks it to the rows present now.
 - The file holds your tables, not the answer. A different question over the same tables can
   open it. Only one query can have it open at a time.

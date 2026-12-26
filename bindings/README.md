@@ -146,6 +146,14 @@ the disk. With `sync` off, a crash of the program loses nothing, and a crash of 
 computer can lose the last changes, but none from before the last `sync()`. A file never
 holds half a change, or a later change without the earlier ones.
 
+**What your program can lose.** The change a push returns is reported once and is not
+saved. If the program stops after the push returns and before it has used that change, the
+file has the change and the program's own copy of the result does not. Nothing reports it
+again when the file is opened. So anything kept up to date from returned changes must be
+built again from the rows held (`rows()` in Python, `dbspmini_view` in C) each time a file
+is opened. A test kills a program at exactly that moment and checks that the rebuilt copy
+equals computing from scratch.
+
 **What it costs.** Revenue per region over 1,000,000 orders, from Rust on an Apple silicon
 Mac (`cargo run --release --example save`):
 
