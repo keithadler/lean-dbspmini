@@ -1,7 +1,8 @@
 # dbspmini from C, Python and Rust
 
-One library, `libdbspmini`, holds the proved engine, the Lean runtime and a small
-C interface. Programs that use it do not need Lean. Building it does.
+One library, `libdbspmini`, holds the proved engine and a small C interface. Lean's
+runtime comes with it: inside the library on macOS, in a second file on Linux.
+Programs that use it do not need Lean. Building it does.
 
 ```bash
 bindings/build.sh   # writes bindings/lib/libdbspmini.dylib or .so
