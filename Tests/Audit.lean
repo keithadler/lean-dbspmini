@@ -1,4 +1,5 @@
 import DBSPmini
+import DBSPminiFFI
 
 /-! The build fails if any result starts depending on `sorry` or a new axiom. -/
 
@@ -20,3 +21,23 @@ import DBSPmini
 #guard_msgs in #print axioms DBSPmini.Op.weight_reachSpec
 /-- info: 'DBSPmini.Graph.reached_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms DBSPmini.Graph.reached_iff
+/-- info: 'DBSPmini.Op.min' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms DBSPmini.Op.min
+/-- info: 'DBSPmini.Op.max' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms DBSPmini.Op.max
+/-- info: 'DBSPmini.Op.weight_min_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms DBSPmini.Op.weight_min_spec
+/-- info: 'DBSPmini.Op.weight_max_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms DBSPmini.Op.weight_max_spec
+/-- info: 'DBSPmini.FFI.Session.view_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms DBSPmini.FFI.Session.view_correct
+/-- info: 'DBSPmini.FFI.Plan.query' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms DBSPmini.FFI.Plan.query
+/-- info: 'DBSPmini.Query.withStep' does not depend on any axioms -/
+#guard_msgs in #print axioms DBSPmini.Query.withStep
+/-- info: 'DBSPmini.Op.joinOn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms DBSPmini.Op.joinOn
+/-- info: 'DBSPmini.Op.reduceOn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms DBSPmini.Op.reduceOn
+/-- info: 'DBSPmini.Op.labelled' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms DBSPmini.Op.labelled

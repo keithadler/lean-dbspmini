@@ -160,6 +160,21 @@ def flatMap (f : α → Batch β) : Query (Batch α) (Batch β) :=
     (fun _ => rfl)
     (fun x d y => by simp only [Change.add, Batch.bind, List.flatMap_append])
 
+/-- The rows labelled `i`, without their label. -/
+def labelled {κ : Type} [DecidableEq κ] (i : κ) : Query (Batch (κ × α)) (Batch α) :=
+  have key : ∀ (b : Batch (κ × α)) (a : α), weight (b.filterMap fun r =>
+      if r.1.1 = i then some (r.1.2, r.2) else none) a = weight b (i, a) := by
+    intro b a
+    induction b with
+    | nil => rfl
+    | cons r b ih =>
+      obtain ⟨⟨j, x⟩, w⟩ := r
+      by_cases h : j = i <;> simp [h, ih]
+  linear (fun b => b.filterMap fun r => if r.1.1 = i then some (r.1.2, r.2) else none)
+    (fun h a => by rw [key, key, h (i, a)])
+    (fun _ => rfl)
+    (fun x d a => by simp only [Change.add, List.filterMap_append])
+
 /-- Add the rows of two inputs (SQL `UNION ALL`). -/
 def union : Query (Batch α × Batch α) (Batch α) :=
   linear (fun x => x.1 ++ x.2)

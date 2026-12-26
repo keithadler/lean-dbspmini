@@ -3,6 +3,8 @@ import DBSPmini.Trace
 import DBSPmini.Query
 import DBSPmini.Join
 import DBSPmini.Reduce
+import DBSPmini.Extreme
+import DBSPmini.Fused
 import DBSPmini.Live
 import DBSPmini.Reach
 import DBSPmini.ReachProof

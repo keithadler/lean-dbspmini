@@ -1,0 +1,137 @@
+# dbspmini from C, Python and Rust
+
+One library, `libdbspmini`, holds the proved engine, the Lean runtime and a small
+C interface. Programs that use it do not need Lean. Building it does.
+
+```bash
+bindings/build.sh   # writes bindings/lib/libdbspmini.dylib or .so
+```
+
+```bash
+bindings/test.sh    # builds, tests every binding, and checks that they agree
+```
+
+## Python
+
+Python 3.9 or later, no dependencies. Put `bindings/python` on `PYTHONPATH`, and
+set `DBSPMINI_LIB` to the library's path if you move it.
+
+```python
+from dbspmini import table, col
+
+orders = table("orders", customer=int, amount=int)
+customers = table("customers", customer=int, region=str)
+revenue = orders.join(customers, on="customer").group_by("region").sum("amount", "revenue")
+
+live = revenue.start()
+live.push(insert={orders: [(1, 25)], customers: [(1, "west")]})  # [(('west', 25), 1)]
+live.push(delete={orders: [(1, 25)]}, insert={orders: [(1, 40)]})
+live.rows()                                                      # {('west', 40): 1}
+```
+
+Queries have `where`, `select`, `join`, `union`, `minus`, `distinct`, `reach`,
+`closure`, and `group_by(...)` followed by `count`, `sum`, `min` or `max`.
+`revenue.text` is the query text to use from C or Rust.
+
+## Rust
+
+```rust
+use dbspmini::{row, Change, Live};
+
+let mut live = Live::open("(query (tables (table orders (customer int) (amount int)))
+                             (sum (table orders) (customer) amount total))")?;
+let mut change = Change::new();
+change.insert("orders", row![1, 25]).insert("orders", row![1, 10]);
+let changed = live.push(&change)?;   // one row: 1, 35
+```
+
+Depend on `bindings/rust` by path. `DBSPMINI_LIB_DIR` overrides where the library
+is looked for. Your program must also find it when it runs: add an rpath in your
+own build script from `DEP_DBSPMINI_LIB_DIR`, or install the library system-wide.
+
+## C
+
+See [`c/dbspmini.h`](c/dbspmini.h), and [`c/replay.c`](c/replay.c) for a complete program.
+
+```c
+dbspmini *db = dbspmini_open(query, &error);
+dbspmini_change *c = dbspmini_change_new();
+dbspmini_row(c, "orders", 1, 2);   /* insert one row of two cells */
+dbspmini_int(c, 1);
+dbspmini_int(c, 25);
+dbspmini_rows *rows;
+if (dbspmini_push(db, c, &rows, &error) == 0)
+  while (dbspmini_next(rows)) { /* dbspmini_count(rows), dbspmini_cell(rows, i) */ }
+```
+
+## Query text
+
+    (query (tables (table NAME (COLUMN TYPE) ...) ...) Q)
+
+`TYPE` is `int` (any size), `str` or `bool`. `Q` is one of:
+
+| text | result |
+|---|---|
+| `(table NAME)` | the rows of a table |
+| `(filter Q E)` | rows where `E` is true |
+| `(select Q (NAME E) ...)` | computed columns |
+| `(union Q Q)`, `(minus Q Q)` | row counts added, or subtracted |
+| `(distinct Q)` | each present row once |
+| `(join Q Q (LEFT RIGHT) ...)` | left columns, then right columns except its keys |
+| `(count Q (KEY ...) NAME)` | rows per group |
+| `(sum Q (KEY ...) E NAME)`, also `min`, `max` | one value per group |
+| `(reach Q Q)` | from (tag, node) rows along (from, to) edges |
+| `(closure Q)` | all pairs joined by a path |
+
+`E` is a column name, a number, `"text"` (escape `"` and `\` with `\`), `true`,
+`false`, `(not E)`, or `(OP E E)` with `+ - * = != < <= > >= and or`.
+
+A query used twice in the text is computed twice.
+
+## What is proved, and what is tested
+
+**Proved:** every query you can write becomes a `Query` in Lean, which cannot
+exist without its correctness proof. `Session.view_correct` states the result for
+this library: after any decoded changes, the rows held are those of a full
+recomputation.
+
+**Tested, not proved:** reading the query text, turning rows into bytes and back,
+and the C, Python and Rust code. What each word of the query text means is
+*defined* by `Plan.query` in [`Compile.lean`](../DBSPminiFFI/Compile.lean), which
+is short enough to read.
+
+## Behaviour
+
+- A change applies completely or, on error, not at all.
+- Integers never wrap. Ones beyond 64 bits arrive as `int` in Python, `BigInt` in
+  Rust, and `DBSPMINI_BIGINT` in C.
+- Deleting a row that is not there gives it a negative count, to be cancelled by a
+  later insert.
+- Calls may come from any thread, but the engine runs one at a time.
+- There are no floating-point or null values.
+- If memory runs out inside the engine, the process ends.
+
+## Speed
+
+Revenue per region, one order changed, on Apple silicon (`bench.py` and
+`cargo run --release --example bench`):
+
+| orders | change, Rust | change, Python | first load, Rust | first load, Python | from scratch, plain Rust | from scratch, plain Python |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1000 | 3.7 µs | 11.6 µs | 0.9 ms | 1.8 ms | 0.03 ms | 0.11 ms |
+| 10000 | 3.5 µs | 11.8 µs | 7.1 ms | 14.8 ms | 0.23 ms | 1.11 ms |
+| 100000 | 3.8 µs | 13.1 µs | 87.9 ms | 166.9 ms | 2.17 ms | 11.08 ms |
+| 1000000 | 4.5 µs | 12.8 µs | 1224.1 ms | 1849.3 ms | 25.60 ms | 126.54 ms |
+
+Loading is still the weak point: the first load is many times slower than computing
+the answer once by hand. Load many rows in one `push` rather than one at a time,
+and rows of the same table together.
+
+## Platforms and licences
+
+Tested on macOS on Apple silicon. `build.sh` has a Linux branch that has not been
+run yet. Windows is not supported.
+
+The library contains Lean's runtime (Apache-2.0) and GMP (LGPL-3.0). If you
+distribute the built library, their terms apply to it as well; Lean's `LICENSES`
+file lists everything its runtime includes.

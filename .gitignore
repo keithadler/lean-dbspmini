@@ -1,1 +1,4 @@
 .lake/
+bindings/lib/
+bindings/rust/target/
+__pycache__/

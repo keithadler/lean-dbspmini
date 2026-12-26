@@ -1,138 +1,235 @@
 # lean-dbspmini
 
-Incremental queries for Lean 4. When the data changes, the answer is updated
-without recomputing everything, and the correctness proof covers the code that
-actually runs. No dependencies beyond Lean itself.
+**Queries that update themselves when the data changes, with a machine-checked
+proof that the code you run gives the right answer.**
+
+Ask a question about your data once. When a row is added or deleted, you get back
+just the part of the answer that changed, in microseconds, instead of computing it
+all again. Usually that speed is paid for in subtle bugs: totals that drift, rows
+that never go away. Here, Lean will not build a query unless its incremental code
+is proved to agree with recomputing from scratch.
+
+Use it from Lean, Python, Rust or C.
+
+```python
+from dbspmini import table
+
+orders = table("orders", customer=int, amount=int)
+customers = table("customers", customer=int, region=str)
+revenue = orders.join(customers, on="customer").group_by("region").sum("amount", "revenue")
+
+live = revenue.start()
+live.push(insert={orders: [(1, 25), (2, 10)], customers: [(1, "west"), (2, "west")]})
+print(live.rows())     # {('west', 35): 1}
+
+changed = live.push(delete={orders: [(1, 25)]})
+print(sorted(changed))  # [(('west', 10), 1), (('west', 35), -1)]
+```
+
+The last line reads: the row `('west', 10)` appeared and `('west', 35)` went away.
+
+## Quick start
+
+You need [Lean](https://lean-lang.org/install/) to build. For Python, Rust or C you
+also need a C compiler, and the library you get then runs without Lean.
+
+**Python**, from this folder:
+
+```bash
+bindings/build.sh
+```
+
+```bash
+PYTHONPATH=bindings/python python3
+```
+
+Then paste the example above. Rust, C and the full query language are covered in the
+[bindings guide](bindings/README.md).
+
+**Lean**: add the library to your `lakefile.toml`, with the path to this folder, and
+use the Lean version in [`lean-toolchain`](lean-toolchain). It has no other
+dependencies.
+
+```toml
+[[require]]
+name = "lean-dbspmini"
+path = "../lean-dbspmini"
+```
 
 ```lean
 import DBSPmini
 open DBSPmini
 
-abbrev Orders := Batch (Nat × Nat × Nat)   -- customer, (order id, amount)
-abbrev Customers := Batch (Nat × Nat)      -- customer, region
+abbrev Orders := Batch (Nat × Nat)        -- customer, amount
+abbrev Customers := Batch (Nat × String)  -- customer, region
 
-def revenue : Query (Orders × Customers) (Batch (Nat × Int)) :=
+def revenue : Query (Orders × Customers) (Batch (String × Int)) :=
   Query.fst.join Query.snd
-    |>.map (fun (_, (_, amount), region) => (region, amount))
+    |>.map (fun (_, amount, region) => (region, amount))
     |>.sum fun amount => amount
 
 #eval
   let live := Live.start revenue
-  -- Order 100 for 25, by customer 1, who is in region 7.
-  let (live, _) := live.push ([((1, 100, 25), 1)], [((1, 7), 1)])
-  -- Correct the amount to 40: delete the old row, insert the new one.
-  let (live, change) := live.push ([((1, 100, 25), -1), ((1, 100, 40), 1)], [])
-  (live.view.toList, change)
+  let (live, _) := live.push ([((1, 25), 1), ((2, 10), 1)], [((1, "west"), 1), ((2, "west"), 1)])
+  -- A change is a list of rows with counts: 1 inserts, -1 deletes.
+  let (live, changed) := live.push ([((1, 25), -1)], [])
+  (live.view.toList, changed)
 ```
 
-A change is a list of rows with signed counts: `+1` inserts, `-1` deletes.
-`push` returns the updated view and the net change to the answer.
+## What you can ask
 
-## The guarantee
+| | |
+|---|---|
+| Shape rows | `map`, `filter`, `flatMap`, `keyBy` |
+| Combine tables | `join`, `union`, `minus`, `distinct` |
+| Summarise groups | `count`, `sum`, `average`, `min`, `max` |
+| Follow links | `reach`, `closure` |
 
-Every `Query` carries a plain definition (`spec`, recompute from scratch), the
-incremental code (`step`), and a proof that they agree. A query cannot be built
-without the proof, and combining queries combines their proofs.
+These are the Lean names. They chain freely, and the proofs chain with them.
+Two of them are harder than they look:
+
+- **`min` and `max` survive deletions.** Delete the smallest value and the next
+  smallest appears without rescanning the group.
+- **`reach` and `closure` are recursive, and cycles are safe.** They answer
+  questions like "which groups is this user in, directly or through other groups?"
+  If A and B only point at each other, removing the last link from outside removes
+  both.
+
+```lean
+-- (user, group) memberships and (group, parent group) nesting
+def access : Query (Batch (Nat × Nat) × Batch (Nat × Nat)) (Batch (Nat × Nat)) :=
+  Query.fst.reach Query.snd
+```
+
+## What is proved
+
+Every `Query` holds three things: `spec`, a plain definition that computes the answer
+from scratch; `step`, the incremental code that runs; and a proof that they agree.
+Without the proof there is no `Query`. The main theorem covers any sequence of changes:
 
 ```lean
 theorem Live.live_correct (q : Query α (Batch β)) (ds : List α) (b : β) :
     (run q ds).view.weight b = Batch.weight (q.spec (ds.foldl Change.add Change.zero)) b
 ```
 
-After any sequence of changes, the live view equals a full recomputation.
-`Live.push_change` says the same of each emitted change. There is no `sorry`,
-and `Tests/Audit.lean` fails the build if a result gains a new axiom.
+In words: whatever changes arrive, in whatever order, the answer in memory has every
+row exactly as often as a full recomputation would. `Live.push_change` says the same
+of each reported change.
 
-**What you still trust:** Lean's kernel, compiler and runtime, the C compiler,
-and that `spec` says what you meant. The specs have their own short
-characterisations: `weight_joinSpec`, `weight_reduceSpec`, `weight_distinct_spec`, `weight_reachSpec`.
+There is no `sorry`, no custom axiom and no `unsafe` in the library. The build fails
+if one of the audited theorems starts to depend on a new axiom
+([`Tests/Audit.lean`](Tests/Audit.lean)).
 
-## Recursion
+| Proved | Tested only | Trusted |
+|---|---|---|
+| Every operator and every combination of them | Reading query text, and turning rows into bytes and back | Lean's kernel, compiler and runtime |
+| The faster one-pass versions of operators | The C, Python and Rust code | The C compiler |
 
-`reach` follows edges for any number of steps, and `closure` is transitive
-closure. Edges and starting points can be added and removed in any order, and
-cycles are allowed.
+A proof also cannot tell you that you asked the right question. That is why each
+definition comes with a short theorem saying what it means: `weight_joinSpec`,
+`weight_reduceSpec`, `weight_distinct_spec`, `weight_min_spec`, `weight_max_spec` and
+`weight_reachSpec`.
 
-```lean
--- (user, group) memberships and (group, parent group) nesting
-def access : Query (Batch (Nat × Nat) × Batch (Nat × Nat)) (Batch (Nat × Nat)) :=
-  Query.fst.reach Query.snd   -- every group each user belongs to, directly or not
-```
+## How fast it is
 
-The meaning is an ordinary inductive definition, `Reachable`, and
-`weight_reachSpec` proves the answer contains exactly the reachable rows, once
-each.
+Measured on Apple silicon with Lean 4.37.1. "From scratch" is a simple Lean program
+written by hand for that one question, a tougher rival than reloading this library.
 
-The hard case is deletion: if `a` and `b` only point at each other, neither may
-keep the other alive. Every reached row has a rank and may only rely on a seed or
-on a row of strictly smaller rank, so a cycle cannot support itself.
+| Question | Change | Update | From scratch |
+|---|---|---:|---:|
+| Revenue per region, 1,000,000 orders | one order | **2.4 µs** | 31 ms |
+| Smallest of 1,000,000 values | delete the smallest | **1.0 µs** | 1.2 ms |
+| Nodes reachable, 399,991 links | remove a link | **11 µs** | 8.8 ms |
+| Nodes on a 9,999-link path | cut it in half | 2.9 ms | **0.14 ms** |
 
-## Operators
+From Rust the first question takes 4.5 µs per change, and from Python 13 µs.
 
-`map`, `filter`, `flatMap`, `keyBy`, `union`, `minus`, `join`, `distinct`,
-`count`, `sum`, `average`, `reach`, `closure`. To add one, supply a `Query` with
-its proof; stateless operators need only `Query.linear`.
+**When not to use it:**
 
-## Benchmark
+- **The data never changes.** Loading 1,000,000 orders takes 353 ms in Lean,
+  1.2 s from Rust and 1.8 s from Python. Working out the answer once by hand
+  takes 31 ms, 26 ms and 127 ms.
+- **One change affects most of the answer.** Work follows the number of rows
+  affected. The last line of the table is that case, and starting over wins.
+- **A few rows match nearly everything.** Changing a row that joins with a million
+  others means visiting a million rows.
 
-From `lake exe bench` on Apple silicon with Lean 4.37.1. "By hand" is a
-single-purpose, unverified Lean program, and is the fairer comparison.
+<details>
+<summary>All measurements</summary>
 
-Revenue per region, one order changed (mean of 10,000 changes):
+Produced by `lake exe bench`. Times for one change are means.
+
+Revenue per region, one order changed:
 
 | orders | one change | reload engine | by hand | speedup vs reload | vs by hand |
 |---:|---:|---:|---:|---:|---:|
-| 1000 | 1.9 µs | 0.47 ms | 0.03 ms | 239× | 17× |
-| 10000 | 2.1 µs | 4.82 ms | 0.41 ms | 2242× | 192× |
-| 100000 | 3.3 µs | 71.75 ms | 4.28 ms | 21124× | 1260× |
-| 1000000 | 3.9 µs | 807.75 ms | 59.39 ms | 204547× | 15040× |
+| 1000 | 1.2 µs | 0.21 ms | 0.03 ms | 167× | 24× |
+| 10000 | 1.2 µs | 1.95 ms | 0.29 ms | 1531× | 234× |
+| 100000 | 1.7 µs | 21.32 ms | 3.04 ms | 12507× | 1784× |
+| 1000000 | 2.4 µs | 352.92 ms | 30.61 ms | 141966× | 12315× |
 
-Nodes reachable from one node, one edge removed and put back (mean of 2,000
-edges; 20 for the path). "By hand" is a breadth-first search over ready-made
-arrays, not counting the time to build them:
+Nodes reachable from one node, one link removed and put back:
 
 | graph | edges | remove (mean) | remove (worst) | add (mean) | reload engine | by hand |
 |---|---:|---:|---:|---:|---:|---:|
-| random | 3988 | 2.6 µs | 0.21 ms | 1.0 µs | 1.58 ms | 0.05 ms |
-| random | 39993 | 8.9 µs | 1.62 ms | 1.8 µs | 23.88 ms | 0.81 ms |
-| random | 399991 | 23.7 µs | 7.08 ms | 1.8 µs | 878.09 ms | 20.40 ms |
-| path, cut halfway | 9999 | 4138.3 µs | 7.05 ms | 1776.4 µs | 5.76 ms | 0.21 ms |
+| random | 3988 | 2.1 µs | 0.18 ms | 0.8 µs | 1.26 ms | 0.03 ms |
+| random | 39993 | 2.6 µs | 0.33 ms | 0.8 µs | 13.49 ms | 0.47 ms |
+| random | 399991 | 11.0 µs | 2.95 ms | 0.9 µs | 282.86 ms | 8.76 ms |
+| path, cut halfway | 9999 | 2916.9 µs | 3.01 ms | 1288.9 µs | 4.50 ms | 0.14 ms |
 
-Where this library loses:
+Smallest value of a group, always deleting the current smallest:
 
-- **Loading.** The first load is many times slower than the hand-written
-  program. For data that is read once and never changes, use that.
-- **Changes with large effects.** Cost follows the number of rows affected. The
-  path row shows it: half the graph changes, and a fresh search is faster.
-- **Busy rows.** A change to a row that joins with many others, or to a node with
-  many incoming edges, costs time proportional to them.
+| values in group | delete the minimum | put it back | reload engine | scan by hand |
+|---:|---:|---:|---:|---:|
+| 1000 | 0.7 µs | 0.8 µs | 0.36 ms | 1.2 µs |
+| 10000 | 0.8 µs | 0.9 µs | 4.28 ms | 12.0 µs |
+| 100000 | 0.8 µs | 1.0 µs | 48.88 ms | 128.7 µs |
+| 1000000 | 1.0 µs | 1.1 µs | 604.64 ms | 1223.8 µs |
+
+</details>
 
 ## Limits
 
-- Recursion covers reachability and transitive closure, not arbitrary recursive
-  rules such as shortest paths or mutual recursion.
-- No `min` or `max` yet.
-- Single-threaded and in memory.
-- No comparison with Feldera or Differential Dataflow has been made.
-- No C, Python or Rust bindings yet.
+- Recursion covers reachability only, not shortest paths or arbitrary recursive rules.
+- It runs on one thread, in memory. Nothing is saved to disk.
+- The bindings have only been run on macOS on Apple silicon. There is an untested
+  Linux build, and no Windows support.
+- It has not been compared with Feldera or Differential Dataflow, which are mature
+  systems built for far larger workloads.
+- This is version 0.1. Names may still change.
 
-## Credits
+## Add an operator
 
-The theory is DBSP: Budiu, Chajed, McSherry, Ryzhyk and Tannen,
-[*DBSP: Automatic Incremental View Maintenance for Rich Query Languages*](https://arxiv.org/abs/2203.16684).
-The rank technique for deletions is
-in the spirit of Even and Shiloach's decremental connectivity algorithm (1981).
-Tej Chajed first [formalized it in Lean](https://github.com/tchajed/database-stream-processing-theory),
-later [ported to Lean 4](https://github.com/gordeev-automations/semantics).
-This library shares no code with them. It is an independent project,
-not affiliated with the DBSP authors or Feldera.
-
-## Develop
+Give `Query` a definition, a step and a proof. If the operator needs no memory,
+[`Query.linear`](DBSPmini/Query.lean) asks for very little. To make an existing one
+faster, [`Query.withStep`](DBSPmini/Fused.lean) accepts any new code you can prove
+returns the same thing. Short examples to copy are in [`Query.lean`](DBSPmini/Query.lean).
 
 ```bash
 lake build && lake test
 ```
 
+```bash
+bindings/test.sh
+```
+
+The second also needs a C compiler, Python 3.9 or later, and Rust. It runs every
+binding on the same random changes and checks that they agree.
+
+## Credits
+
+The theory is DBSP, by Budiu, Chajed, McSherry, Ryzhyk and Tannen:
+[*Automatic Incremental View Maintenance for Rich Query Languages*](https://arxiv.org/abs/2203.16684).
+Tej Chajed first [formalized it in Lean](https://github.com/tchajed/database-stream-processing-theory),
+later [ported to Lean 4](https://github.com/gordeev-automations/semantics). The way
+`reach` handles deletions is in the spirit of Even and Shiloach's algorithm for
+shrinking graphs (1981).
+
+This library shares no code with those projects and is not affiliated with the DBSP
+authors or Feldera.
+
 ## License
 
-Copyright 2026 Keith Adler. Licensed under the [Apache License 2.0](LICENSE).
+Copyright 2026 Keith Adler. Licensed under the [Apache License 2.0](LICENSE). The
+library built for other languages also contains GMP, under the LGPL; see the
+[bindings guide](bindings/README.md#platforms-and-licences) before distributing it.

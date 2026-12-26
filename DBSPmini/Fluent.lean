@@ -1,3 +1,4 @@
+import DBSPmini.Extreme
 import DBSPmini.Live
 import DBSPmini.ReachProof
 
@@ -58,6 +59,14 @@ omit [Hashable α] in
 /-- Total of `μ` and number of rows per key. -/
 def average (q : Query ι (Batch (κ × α))) (μ : α → Int) : Query ι (Batch (κ × Int × Int)) :=
   q.comp (Op.average μ)
+
+/-- Smallest present value per key. A key with no present values has no row. -/
+def min [Ord α] [Std.TransOrd α] [Std.LawfulEqOrd α] (q : Query ι (Batch (κ × α))) :
+    Query ι (Batch (κ × α)) := q.comp Op.min
+
+/-- Largest present value per key. A key with no present values has no row. -/
+def max [Ord α] [Std.TransOrd α] [Std.LawfulEqOrd α] (q : Query ι (Batch (κ × α))) :
+    Query ι (Batch (κ × α)) := q.comp Op.max
 
 /-- Follow edges, however many steps it takes. `starts` holds `(tag, node)` rows and
 `edges` holds `(from, to)` rows; the answer holds `(tag, node)` for every node the

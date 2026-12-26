@@ -11,3 +11,5 @@ jobs:
         with:
           build-args: "--wfail"
           test: true
+      - name: Test the C, Python and Rust bindings
+        run: bindings/test.sh

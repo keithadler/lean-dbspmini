@@ -23,6 +23,12 @@ def closed : Query In (Batch (Nat × Nat)) := Query.snd.closure
 def nested : Query In (Batch (Nat × Int)) :=
   (Query.fst.filter fun (k, _) => k != 0).reach (Query.snd.union Query.fst) |>.count
 
+def least : Query In (Batch (Nat × Nat)) := Query.fst.min
+def greatest : Query In (Batch (Nat × Nat)) := Query.fst.max
+/-- For each key on the right, the largest joined value, then the smallest of those per value. -/
+def layered : Query In (Batch (Nat × Nat)) :=
+  joined.map (fun (k, a, b) => (k, a * b)) |>.max |>.map (fun (k, v) => (v % 3, k)) |>.min
+
 /-- Reachability by repeated relaxation over all node pairs. Shares no code with
 the library, so it checks the definition as well as the engine. -/
 def slowReach (x : In) : Batch (Nat × Nat) := Id.run do
@@ -57,6 +63,33 @@ def fuzzReach (runs steps : Nat) : IO Nat := do
   IO.println s!"{if bad == 0 then "ok  " else "FAIL"} reach and closure vs independent checker: {runs * steps} random changes"
   return bad
 where rowsOf (n : Nat) : IO (Batch (Nat × Nat)) :=
+  (List.range n).mapM fun _ => do
+    return ((← IO.rand 0 4, ← IO.rand 0 4), (← IO.rand 0 4 : Int) - 2)
+
+/-- Smallest and largest values found by trying every value in turn. Shares no
+code with the library. -/
+def slowExtremes (x : Batch (Nat × Nat)) : Batch (Nat × Nat) × Batch (Nat × Nat) :=
+  let present (k v : Nat) := decide (0 < (x.filter (·.1 == (k, v))).foldl (fun s r => s + r.2) 0)
+  let pick (order : List Nat) := (List.range 5).filterMap fun k =>
+    (order.find? (present k)).map fun v => ((k, v), 1)
+  (pick (List.range 5), pick (List.range 5).reverse)
+
+def fuzzExtremes (runs steps : Nat) : IO Nat := do
+  let mut bad := 0
+  for _ in [0:runs] do
+    let mut lo := Live.start least
+    let mut hi := Live.start greatest
+    let mut total : Batch (Nat × Nat) := []
+    for _ in [0:steps] do
+      let d ← rows (← IO.rand 0 5)
+      total := total ++ d
+      lo := (lo.push (d, [])).1
+      hi := (hi.push (d, [])).1
+      let want := slowExtremes total
+      unless same lo.view.toList want.1 && same hi.view.toList want.2 do bad := bad + 1
+  IO.println s!"{if bad == 0 then "ok  " else "FAIL"} min and max vs independent checker: {runs * steps} random changes"
+  return bad
+where rows (n : Nat) : IO (Batch (Nat × Nat)) :=
   (List.range n).mapM fun _ => do
     return ((← IO.rand 0 4, ← IO.rand 0 4), (← IO.rand 0 4 : Int) - 2)
 
@@ -116,6 +149,22 @@ def main : IO UInt32 := do
     let (l', out) := lr.push d
     lr := l'
     bad := bad + (← check s!"cycle, step {i}" (out.length == want.length && same out want))
+  -- Deleting the best value must uncover the next one, and only real changes are emitted.
+  let bids : List (Batch (Nat × Nat) × Batch (Nat × Nat)) := [
+    ([((1, 30), 1), ((1, 20), 1), ((1, 20), 1)], [((1, 20), 1)]),
+    ([((1, 20), -1)], []),
+    ([((1, 20), -1)], [((1, 20), -1), ((1, 30), 1)]),
+    ([((1, 10), 1), ((1, 10), -1)], []),
+    ([((1, 30), -1)], [((1, 30), -1)])]
+  let mut lm := Live.start least
+  for (d, want) in bids, i in [1, 2, 3, 4, 5] do
+    let (l', out) := lm.push (d, [])
+    lm := l'
+    bad := bad + (← check s!"min after deletions, step {i}" (out.length == want.length && same out want))
+  bad := bad + (← fuzzExtremes 200 40)
+  bad := bad + (← fuzz "min" least 100 30)
+  bad := bad + (← fuzz "max" greatest 100 30)
+  bad := bad + (← fuzz "join, map, max, map, min" layered 100 30)
   bad := bad + (← fuzzReach 200 40)
   bad := bad + (← fuzz "reach" reached 60 25)
   bad := bad + (← fuzz "filter, union, reach, count" nested 60 25)

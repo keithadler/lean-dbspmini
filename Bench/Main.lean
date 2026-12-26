@@ -113,6 +113,47 @@ def reachBench : IO Bool := do
   let es := (Array.range (n - 1)).map fun i => (i, i + 1)
   reachRow "path, cut halfway" n es (Array.replicate 20 (n / 2, n / 2 + 1))
 
+/-! ## Smallest value of one group, always deleting the current smallest -/
+
+def least : Query (Batch (Unit × Nat)) (Batch (Unit × Nat)) := Query.input.min
+
+@[noinline] def scanMin (xs : Array Nat) : IO Nat := return xs.foldl Nat.min xs[0]!
+
+@[noinline] def loadMin (d : Batch (Unit × Nat)) : IO (Live least) :=
+  return ((Live.start least).push d).1
+
+def minBench : IO Bool := do
+  IO.println "\n| values in group | delete the minimum | put it back | reload engine | scan by hand |"
+  IO.println "|---:|---:|---:|---:|---:|"
+  let updates := 500
+  for n in [1000, 10000, 100000, 1000000] do
+    -- 7919 is prime and does not divide n, so this visits 0 … n-1 once, out of order.
+    let xs := (Array.range n).map fun i => i * 7919 % n
+    let input : Batch (Unit × Nat) := xs.toList.map fun v => (((), v), 1)
+    let mut tLoad := #[]
+    let mut tHand := #[]
+    let mut l := Live.start least
+    let mut hand := 1
+    for _ in [0:5] do
+      let t0 ← IO.monoNanosNow
+      l ← loadMin input
+      let t1 ← IO.monoNanosNow
+      hand ← scanMin xs
+      let t2 ← IO.monoNanosNow
+      tLoad := tLoad.push (t1 - t0)
+      tHand := tHand.push (t2 - t1)
+    if l.view.toList != [(((), hand), 1)] then return false
+    let t0 ← IO.monoNanosNow
+    for v in [0:updates] do l := (l.push [(((), v), -1)]).1
+    let t1 ← IO.monoNanosNow
+    if l.view.toList != [(((), updates), 1)] then return false
+    let t2 ← IO.monoNanosNow
+    for i in [0:updates] do l := (l.push [(((), updates - 1 - i), 1)]).1
+    let t3 ← IO.monoNanosNow
+    if l.view.toList != [(((), 0), 1)] then return false
+    IO.println s!"| {n} | {us ((t1 - t0) / updates)} | {us ((t3 - t2) / updates)} | {ms (median tLoad)} | {us (median tHand)} |"
+  return true
+
 def main : IO UInt32 := do
   IO.println "| orders | one change | reload engine | by hand | speedup vs reload | vs by hand |"
   IO.println "|---:|---:|---:|---:|---:|---:|"
@@ -150,4 +191,5 @@ def main : IO UInt32 := do
     let one := (t1 - t0) / updates
     IO.println s!"| {n} | {us one} | {ms (median tLoad)} | {ms (median tHand)} | {median tLoad / one}× | {median tHand / one}× |"
   unless ← reachBench do IO.eprintln "reachability answers differ"; return 1
+  unless ← minBench do IO.eprintln "minimum answers differ"; return 1
   return 0

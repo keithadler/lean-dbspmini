@@ -119,40 +119,107 @@ end Aggs
 section
 variable {α κ γ : Type} [DecidableEq κ] [Hashable κ] [DecidableEq γ]
 
-/-- Fold one changed row into its group, retracting the group's old output row
-and emitting its new one. -/
-def reduceRow (μ : α → Int) (out : Agg → Option γ) (s : Aggs κ × Batch (κ × γ))
-    (r : (κ × α) × Int) : Aggs κ × Batch (κ × γ) :=
-  let (t, o) := s
-  let k := r.1.1
-  let old := t.get k
-  let new := old.add ⟨r.2, μ r.1.2 * r.2⟩
-  (t.put k new, scale (-1) (groupRow out k old) ++ (groupRow out k new ++ o))
+/-- Total change of each group. Adding a change up first means that a group with
+many changed rows is updated, and reported, only once. -/
+def summarise (μ : α → Int) (d : Batch (κ × α)) : Aggs κ :=
+  d.foldl (fun t r => t.alter r.1.1 fun g => some ((g.getD Agg.zero).add ⟨r.2, μ r.1.2 * r.2⟩)) ∅
 
-theorem reduceRow_fold (μ : α → Int) (out : Agg → Option γ) (d : Batch (κ × α)) :
-    ∀ s : Aggs κ × Batch (κ × γ),
-    (∀ k, (d.foldl (reduceRow μ out) s).1.get k = (s.1.get k).add (agg μ d k)) ∧
-    (∀ k c, weight (d.foldl (reduceRow μ out) s).2 (k, c)
-      + (if out (s.1.get k) = some c then 1 else 0)
-      = weight s.2 (k, c) + (if out ((s.1.get k).add (agg μ d k)) = some c then 1 else 0)) := by
+theorem get_summarise (μ : α → Int) (d : Batch (κ × α)) (k : κ) :
+    (summarise μ d).get k = agg μ d k := by
+  suffices ∀ t : Aggs κ, Aggs.get (d.foldl (fun t r => t.alter r.1.1 fun g =>
+      some ((g.getD Agg.zero).add ⟨r.2, μ r.1.2 * r.2⟩)) t) k = (t.get k).add (agg μ d k) by
+    rw [summarise, this]; simp [Agg.add, Agg.zero]
   induction d with
-  | nil => intro s; simp [agg, lsum, Agg.add]
+  | nil => intro t; simp [agg, lsum, Agg.add]
   | cons r d ih =>
+    intro t
+    rw [List.foldl_cons, ih]
+    simp only [Aggs.get, Std.HashMap.getElem?_alter, beq_iff_eq, agg, lsum, Agg.add]
+    split <;> simp_all [Int.add_assoc]
+
+/-- Combined change to group `k` in a list of changes to groups. -/
+def total (l : List (κ × Agg)) (k : κ) : Agg :=
+  ⟨weight (l.map fun r => (r.1, r.2.count)) k, weight (l.map fun r => (r.1, r.2.total)) k⟩
+
+theorem weight_field (f : Agg → Int) (hf : f Agg.zero = 0) (t : Aggs κ) (k : κ) :
+    weight (t.toList.map fun r => (r.1, f r.2)) k = f (t.get k) := by
+  have hp : (t.toList.map fun r => (r.1, f r.2)).Pairwise fun r s => r.1 ≠ s.1 := by
+    rw [List.pairwise_map]
+    exact (Std.HashMap.distinct_keys_toList (m := t)).imp (by simp)
+  rw [weight_eq_of_lookup _ hp k (t[k]?.map f)]
+  · simp only [Aggs.get]; cases t[k]? <;> simp [hf]
+  · intro w
+    simp only [List.mem_map, Prod.mk.injEq, Option.map_eq_some_iff]
+    constructor
+    · rintro ⟨⟨k', g⟩, hm, rfl, rfl⟩
+      exact ⟨g, Std.HashMap.mem_toList_iff_getElem?_eq_some.1 hm, rfl⟩
+    · rintro ⟨g, hg, rfl⟩
+      exact ⟨(k, g), Std.HashMap.mem_toList_iff_getElem?_eq_some.2 hg, rfl, rfl⟩
+
+theorem total_toList (t : Aggs κ) (k : κ) : total t.toList k = t.get k := by
+  simp only [total, weight_field Agg.count rfl, weight_field Agg.total rfl]
+
+/-- Apply one group's change. If its output row changes, retract the old one and
+emit the new one. -/
+def updateGroup (out : Agg → Option γ) (s : Aggs κ × Batch (κ × γ)) (k : κ) (g : Agg) :
+    Aggs κ × Batch (κ × γ) :=
+  let (t, o) := s
+  let old := t.get k
+  let new := old.add g
+  (t.put k new, if out old = out new then o
+    else scale (-1) (groupRow out k old) ++ (groupRow out k new ++ o))
+
+theorem updateGroup_fold (out : Agg → Option γ) (l : List (κ × Agg)) :
+    ∀ s : Aggs κ × Batch (κ × γ),
+    (∀ k, (l.foldl (fun s r => updateGroup out s r.1 r.2) s).1.get k
+      = (s.1.get k).add (total l k)) ∧
+    (∀ k c, weight (l.foldl (fun s r => updateGroup out s r.1 r.2) s).2 (k, c)
+      + (if out (s.1.get k) = some c then 1 else 0)
+      = weight s.2 (k, c) + (if out ((s.1.get k).add (total l k)) = some c then 1 else 0)) := by
+  induction l with
+  | nil => intro s; simp [total, Agg.add]
+  | cons r l ih =>
     intro s
-    obtain ⟨ih1, ih2⟩ := ih (reduceRow μ out s r)
-    have hk : ∀ k, ((reduceRow μ out s r).1.get k).add (agg μ d k)
-        = (s.1.get k).add (agg μ (r :: d) k) := by
+    obtain ⟨ih1, ih2⟩ := ih (updateGroup out s r.1 r.2)
+    have hk : ∀ k, ((updateGroup out s r.1 r.2).1.get k).add (total l k)
+        = (s.1.get k).add (total (r :: l) k) := by
       intro k
-      simp only [reduceRow, Aggs.get_put, agg, lsum, Agg.add]
+      simp only [updateGroup, Aggs.get_put, total, List.map_cons, weight_cons, Agg.add]
       split <;> simp_all [Int.add_assoc]
     refine ⟨fun k => by rw [List.foldl_cons, ih1, hk], fun k c => ?_⟩
     have h2 := ih2 k c
     rw [hk] at h2
     rw [List.foldl_cons]
-    simp only [reduceRow, Aggs.get_put, weight_append, weight_scale, weight_groupRow] at h2 ⊢
-    by_cases hrk : r.1.1 = k
-    · subst hrk; simp only [ite_true, true_and] at h2 ⊢; omega
-    · simp only [hrk, ite_false, false_and] at h2 ⊢; omega
+    have h3 : weight (updateGroup out s r.1 r.2).2 (k, c) + (if out (s.1.get k) = some c then 1 else 0)
+        = weight s.2 (k, c)
+          + (if out ((updateGroup out s r.1 r.2).1.get k) = some c then 1 else 0) := by
+      simp only [updateGroup, Aggs.get_put]
+      by_cases hrk : r.1 = k
+      · subst hrk
+        simp only [ite_true]
+        split
+        · rename_i he; simp only [he]
+        · simp only [weight_append, weight_scale, weight_groupRow, true_and]; omega
+      · simp only [hrk, ite_false]
+        split
+        · rfl
+        · simp [weight_groupRow, hrk]
+    omega
+
+/-- Apply a batch of changed rows to all groups. -/
+def updateGroups (μ : α → Int) (out : Agg → Option γ) (t : Aggs κ) (d : Batch (κ × α)) :
+    Aggs κ × Batch (κ × γ) :=
+  (summarise μ d).fold (updateGroup out) (t, [])
+
+theorem updateGroups_spec (μ : α → Int) (out : Agg → Option γ) (t : Aggs κ) (d : Batch (κ × α)) :
+    (∀ k, (updateGroups μ out t d).1.get k = (t.get k).add (agg μ d k)) ∧
+    (∀ k c, weight (updateGroups μ out t d).2 (k, c)
+      + (if out (t.get k) = some c then 1 else 0)
+      = if out ((t.get k).add (agg μ d k)) = some c then 1 else 0) := by
+  have h := updateGroup_fold out (summarise μ d).toList (t, [])
+  simp only [total_toList, get_summarise, weight_nil, Int.zero_add] at h
+  rw [updateGroups, Std.HashMap.fold_eq_foldl_toList]
+  exact h
 end
 
 namespace Op
@@ -166,25 +233,22 @@ def reduce (μ : α → Int) (out : Agg → Option γ) (h0 : out Agg.zero = none
   spec := reduceSpec μ out
   State := Aggs κ
   init := ∅
-  step t d :=
-    let (t, o) := d.foldl (reduceRow μ out) (t, [])
-    (t, o.consolidate)
+  step := updateGroups μ out
   Inv t x := ∀ k, t.get k = agg μ x k
   spec_congr h := fun (k, c) => by
     rw [weight_reduceSpec μ out h0, weight_reduceSpec μ out h0, agg_congr μ h]
   spec_zero := fun _ => rfl
   inv_init k := by simp [agg, Change.zero, lsum, Agg.zero]
   inv_step d h k := by
-    show Aggs.get (d.foldl (reduceRow μ out) (_, [])).1 k = agg μ (_ ++ d) k
-    rw [(reduceRow_fold μ out d _).1, h, agg_append]
+    show Aggs.get (updateGroups μ out _ d).1 k = agg μ (_ ++ d) k
+    rw [(updateGroups_spec μ out _ d).1, h, agg_append]
   correct {t x} d h := fun (k, c) => by
-    have := (reduceRow_fold μ out d (t, [])).2 k c
+    have := (updateGroups_spec μ out t d).2 k c
     simp only [h k] at this
-    show weight (reduceSpec μ out x ++ (d.foldl (reduceRow μ out) (t, [])).2.consolidate) (k, c)
+    show weight (reduceSpec μ out x ++ (updateGroups μ out t d).2) (k, c)
       = weight (reduceSpec μ out (x ++ d)) (k, c)
-    rw [weight_append, weight_consolidate, weight_reduceSpec μ out h0,
-      weight_reduceSpec μ out h0, agg_append]
-    simp only [weight_nil] at this; omega
+    rw [weight_append, weight_reduceSpec μ out h0, weight_reduceSpec μ out h0, agg_append]
+    omega
 
 /-- Rows per key. Keys with no rows have no output. -/
 def count : Query (Batch (κ × α)) (Batch (κ × Int)) :=

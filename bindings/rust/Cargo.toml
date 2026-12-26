@@ -1,0 +1,7 @@
+[package]
+name = "dbspmini"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Incremental queries, computed by a proved engine written in Lean"
+links = "dbspmini"
