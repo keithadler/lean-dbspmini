@@ -6,6 +6,7 @@ import ctypes
 import os
 import struct
 import sys
+import threading
 import weakref
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Tuple, Union
@@ -191,6 +192,9 @@ class Live:
             db = _lib.dbspmini_open_file(text.encode(), name, bool(sync), ctypes.byref(err))
         if not db:
             raise _take_error(err)
+        # ctypes releases the GIL. Keep close() out from the open check until
+        # C returns, including the time before C acquires its own query lock.
+        self._lock = threading.Lock()
         self._db = db
         self._close = weakref.finalize(self, _lib.dbspmini_close, db)
         #: The result's columns and their types, in order.
@@ -212,15 +216,17 @@ class Live:
 
     def _push(self, data: bytes) -> List[Tuple[Row, int]]:
         p, size, err = ctypes.c_void_p(), ctypes.c_size_t(), ctypes.c_void_p()
-        if _lib.dbspmini_push_bytes(self._open(), data, len(data), ctypes.byref(p),
-                                    ctypes.byref(size), ctypes.byref(err)):
-            raise _take_error(err)
+        with self._lock:
+            if _lib.dbspmini_push_bytes(self._open(), data, len(data), ctypes.byref(p),
+                                        ctypes.byref(size), ctypes.byref(err)):
+                raise _take_error(err)
         return _decode(_take_bytes(p, size))
 
     def rows(self) -> Dict[Row, int]:
         """The whole current result: each row and how many times it occurs."""
         p, size = ctypes.c_void_p(), ctypes.c_size_t()
-        _lib.dbspmini_view_bytes(self._open(), ctypes.byref(p), ctypes.byref(size))
+        with self._lock:
+            _lib.dbspmini_view_bytes(self._open(), ctypes.byref(p), ctypes.byref(size))
         return dict(_decode(_take_bytes(p, size)))
 
     def sync(self) -> None:
@@ -233,13 +239,15 @@ class Live:
 
     def _file(self, action: str) -> None:
         err = ctypes.c_void_p()
-        if getattr(_lib, "dbspmini_" + action)(self._open(), ctypes.byref(err)):
-            raise _take_error(err)
+        with self._lock:
+            if getattr(_lib, "dbspmini_" + action)(self._open(), ctypes.byref(err)):
+                raise _take_error(err)
 
     def close(self) -> None:
         """Free the engine's memory, and the file if there is one, now rather than when
         this is garbage collected."""
-        self._close()
+        with self._lock:
+            self._close()
 
     def _open(self) -> int:
         if not self._close.alive:

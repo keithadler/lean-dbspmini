@@ -112,7 +112,8 @@ is short enough to read.
 - Deleting a row that is not there gives it a negative count, to be cancelled by a
   later insert.
 - Calls may come from any thread. Different queries run at the same time; calls on
-  the same query take turns.
+  the same query take turns. Python’s `close()` waits for an active engine call
+  to finish. In C, finish all calls on a query before closing it.
 - There are no floating-point or null values.
 - If memory runs out inside the engine, the process ends.
 

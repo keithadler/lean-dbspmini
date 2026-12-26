@@ -5,7 +5,10 @@ import random
 import threading
 import unittest
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor, wait
+from unittest.mock import patch
 
+from dbspmini import _engine
 from dbspmini import Error, Live, col, table
 
 orders = table("orders", customer=int, amount=int)
@@ -216,6 +219,36 @@ class Random(unittest.TestCase):
 
 
 class Threads(unittest.TestCase):
+    def test_close_waits_for_read(self):
+        reading, closing, resume = threading.Event(), threading.Event(), threading.Event()
+        view = _engine._lib.dbspmini_view_bytes
+
+        def paused_view(*args):
+            # Pause after reading so even a premature close cannot pass a freed handle to C.
+            view(*args)
+            reading.set()
+            self.assertTrue(resume.wait(5))
+
+        def close():
+            closing.set()
+            live.close()
+
+        with orders.start() as live, patch.object(_engine._lib, "dbspmini_view_bytes", paused_view):
+            live.push(insert={orders: [(1, 25)]})
+            with ThreadPoolExecutor(2) as pool:
+                read = pool.submit(live.rows)
+                try:
+                    self.assertTrue(reading.wait(5))
+                    closed = pool.submit(close)
+                    self.assertTrue(closing.wait(5))
+                    self.assertFalse(wait([closed], timeout=0.1).done)
+                finally:
+                    resume.set()
+                self.assertEqual(read.result(), {(1, 25): 1})
+                closed.result()
+            with self.assertRaises(ValueError):
+                live.rows()
+
     def test_small_stack(self):
         """Large changes and deep queries must not need a deep stack."""
         t, wrong = table("t", a=int, b=int), []
