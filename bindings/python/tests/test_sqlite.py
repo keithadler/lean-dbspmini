@@ -79,6 +79,7 @@ class SQLite(unittest.TestCase):
                     want = Counter(db.execute(sql).fetchall())
                     self.assertEqual(live[i].rows(), want, (seed, step, sql))
                     self.assertEqual(seen[i], want, "the reported changes must add up to the result")
+            db.close()
 
 
 if __name__ == "__main__":

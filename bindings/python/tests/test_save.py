@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import warnings
 from pathlib import Path
 
 from dbspmini import Error, col, table
@@ -107,7 +108,10 @@ class Files(Saving):
         """A forked child must not write to its parent's file."""
         with t.start(self.path) as live:
             live.push(insert={t: [("a", 1)]})
-            pid = os.fork()
+            with warnings.catch_warnings():
+                # Lean's runtime has a background thread, so Python 3.12 and later warn here.
+                warnings.simplefilter("ignore", DeprecationWarning)
+                pid = os.fork()
             if pid == 0:
                 refused = 0
                 for action in (lambda: live.push(insert={t: [("child" * 20, 1)]}), live.compact, live.sync):

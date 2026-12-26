@@ -193,7 +193,9 @@ What is guaranteed, and what is not, is in the
 You can use a query from any thread. Calls on one query take turns, and different queries
 run at the same time. Python gains little from that, because its own work runs one thread at
 a time, so use processes there, each with its own query. After a fork, only the process that
-opened a file can change it.
+opened a file can change it. Starting a query also starts a background thread, so Python 3.12
+and later warn if you fork after that. Start queries in the new process instead, or use
+`multiprocessing` with its `spawn` method.
 
 ## Errors
 
