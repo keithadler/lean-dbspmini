@@ -1,0 +1,298 @@
+"""Saving to a file: nothing acknowledged is lost, and nothing wrong is ever read."""
+
+import os
+import random
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from dbspmini import Error, col, table
+
+t = table("t", k=str, v=int)
+total = t.group_by("k").sum("v")
+
+
+class Saving(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve()
+        self.path = self.folder / "data"
+
+    def rows(self, query=t):
+        with query.start(self.path) as live:
+            return live.rows()
+
+    def write(self, changes, **options):
+        """Push one row at a time. Returns the file's size after each, first the empty one."""
+        with t.start(self.path, **options) as live:
+            sizes = [self.path.stat().st_size]
+            for c in changes:
+                live.push(insert={t: [c]})
+                sizes.append(self.path.stat().st_size)
+        return sizes
+
+
+class Basics(Saving):
+    def test_continues(self):
+        with total.start(self.path) as live:
+            live.push(insert={t: [("a", 1), ("é\0", 2**80)]})
+            live.push(delete={t: [("a", 1), ("gone", 1)]})
+            with self.assertRaises(Error):
+                live.push(insert={t: [("a", 1), (1, 1)]})
+            before = live.rows()
+        for again in (False, True):
+            with total.start(self.path) as live:
+                self.assertEqual(live.rows(), before)
+                self.assertEqual(live.push(insert={t: [("a", 7)]}, delete={t: [("a", 7)]}), [])
+                live.compact()
+                self.assertEqual(live.rows(), before)
+        # Another query over the same tables.
+        self.assertEqual(self.rows(), {("é\0", 2**80): 1, ("gone", 1): -1})
+
+    def test_agrees_with_memory(self):
+        rng = random.Random(1)
+        memory, saved = total.start(), total.start(self.path, sync=False)
+        for _ in range(1500):
+            change = [(t, (rng.choice("abc"), rng.randint(-3, 3)), rng.randint(-2, 2))
+                      for _ in range(rng.randint(0, 3))]
+            self.assertEqual(sorted(memory.push_counts(change)), sorted(saved.push_counts(change)))
+            action = rng.random()
+            if action < 0.03:
+                saved.compact()
+            elif action < 0.06:
+                saved.close()
+                saved = total.start(self.path, sync=False)
+            self.assertEqual(memory.rows(), saved.rows())
+        saved.close()
+
+    def test_compact_shrinks(self):
+        with t.start(self.path, sync=False) as live:
+            for i in range(500):
+                live.push(insert={t: [("a", i)]}, delete={t: [("a", i - 1)]} if i else {})
+            big = self.path.stat().st_size
+            live.compact()
+            self.assertLess(self.path.stat().st_size, big / 100)
+            live.push(insert={t: [("b", 1)]})
+        self.assertEqual(self.rows(), {("a", 499): 1, ("b", 1): 1})
+        self.assertEqual(os.listdir(self.folder), ["data"])
+
+    def test_threads(self):
+        with t.start(self.path, sync=False) as live:
+            def work(n):
+                for i in range(200):
+                    live.push(insert={t: [(str(n), i)]})
+                    if i % 50 == n:
+                        live.compact()
+            threads = [threading.Thread(target=work, args=(n,)) for n in range(8)]
+            [x.start() for x in threads]
+            [x.join() for x in threads]
+        self.assertEqual(self.rows(), {(str(n), i): 1 for n in range(8) for i in range(200)})
+
+
+class Files(Saving):
+    def test_one_at_a_time(self):
+        with t.start(self.path) as live:
+            for _ in range(2):  # also after the file was replaced
+                with self.assertRaisesRegex(Error, "already open"):
+                    t.start(self.path)
+                live.compact()
+        t.start(self.path).close()
+
+    def test_other_files_are_left_alone(self):
+        for content in (b"x", b"important notes " * 100, b"DBSPMINI" + b"\xff" * 100):
+            self.path.write_bytes(content)
+            with self.assertRaises(Error):
+                t.start(self.path)
+            self.assertEqual(self.path.read_bytes(), content)
+
+    def test_other_tables(self):
+        self.write([("a", 1)])
+        content = self.path.read_bytes()
+        for other in (table("t", k=str, v=str), table("t", v=int, k=str), table("u", k=str, v=int)):
+            with self.assertRaisesRegex(Error, "holds the tables"):
+                other.start(self.path)
+        self.assertEqual(self.path.read_bytes(), content)
+
+    def test_bad_paths(self):
+        for bad in (self.folder, self.folder / "no" / "such"):
+            with self.assertRaisesRegex(Error, "directory"):
+                t.start(bad)
+        with self.assertRaises(ValueError):
+            t.start("a\0b")
+        with self.assertRaises(Error):
+            t.where(col("nope") == 1).start(self.path)
+        self.assertFalse(self.path.exists(), "a refused query must not create a file")
+
+    def test_links_and_permissions_survive(self):
+        real = self.folder / "real ü"
+        self.path.symlink_to(real)
+        self.write([("a", 1)])
+        real.chmod(0o640)
+        here = os.getcwd()
+        os.chdir(self.folder)
+        try:
+            live = t.start("data")
+        finally:
+            os.chdir(here)
+        with live:
+            live.compact()
+        self.assertTrue(self.path.is_symlink())
+        self.assertEqual(real.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(self.rows(), {("a", 1): 1})
+
+
+class Damage(Saving):
+    changes = [("a", 1), ("b", 2), ("c", 3), ("d", 4)]
+
+    def states(self):
+        return [dict.fromkeys(self.changes[:n], 1) for n in range(len(self.changes) + 1)]
+
+    def test_cut_anywhere(self):
+        """An interrupted write loses that change only, and the file still works."""
+        sizes, states = self.write(self.changes), self.states()
+        content = self.path.read_bytes()
+        for cut in range(1, len(content)):
+            self.path.write_bytes(content[:cut])
+            if cut < sizes[0]:
+                with self.assertRaises(Error):
+                    t.start(self.path)
+                continue
+            whole = sum(s <= cut for s in sizes) - 1
+            with t.start(self.path) as live:
+                self.assertEqual(live.rows(), states[whole], cut)
+                live.push(insert={t: [("new", 1)]})
+            self.assertEqual(self.rows(), {**states[whole], ("new", 1): 1}, cut)
+
+    def test_any_changed_byte(self):
+        """Damage is reported. Only in the last change can it pass for a crash."""
+        sizes, states = self.write(self.changes), self.states()
+        content = self.path.read_bytes()
+        for i in range(len(content)):
+            for flip in (1, 0x80, 0xFF):
+                bad = bytearray(content)
+                bad[i] ^= flip
+                self.path.write_bytes(bad)
+                if i >= sizes[-2]:
+                    self.assertEqual(self.rows(), states[-2], i)
+                else:
+                    with self.assertRaises(Error, msg=str(i)):
+                        t.start(self.path)
+                    self.assertEqual(self.path.read_bytes(), bad)
+
+    def test_power_cut(self):
+        """Blocks that were not yet on the disk may be missing in any combination."""
+        rng = random.Random(2)
+        rows = [("x" * rng.randint(0, 60), i) for i in range(60)]
+        for _ in range(300):
+            self.path.unlink(missing_ok=True)
+            safe = rng.randint(0, len(rows))
+            with t.start(self.path, sync=False) as live:
+                for r in rows[:safe]:
+                    live.push(insert={t: [r]})
+                live.sync()
+                known = self.path.stat().st_size
+                for r in rows[safe:]:
+                    live.push(insert={t: [r]})
+                content = bytearray(self.path.read_bytes())
+            block = rng.choice([16, 64, 512])
+            for at in range(known, len(content), block):
+                if rng.random() < 0.3:
+                    end = min(at + block, len(content))
+                    content[at:end] = rng.choice([bytes, rng.randbytes])(end - at)
+            self.path.write_bytes(content[:rng.randint(known, len(content))])
+            got = self.rows()
+            self.assertGreaterEqual(len(got), safe)
+            self.assertEqual(got, dict.fromkeys(rows[:len(got)], 1))
+
+
+    def test_lost_changes_stay_lost(self):
+        """What a crash cut off must not come back when new changes take its place."""
+        sizes = self.write(self.changes, sync=False)
+        content = bytearray(self.path.read_bytes())
+        content[sizes[1]:sizes[2]] = bytes(sizes[2] - sizes[1])
+        self.path.write_bytes(content)
+        with t.start(self.path) as live:
+            self.assertEqual(live.rows(), {("a", 1): 1})
+            live.push(insert={t: [("n", 1)]})  # as long as the change that was cut off
+        self.assertEqual(self.rows(), {("a", 1): 1, ("n", 1): 1})
+
+    def test_interrupted_compaction(self):
+        self.write(self.changes)
+        (self.folder / "data.dbspmini-new").write_bytes(b"half of a file")
+        with t.start(self.path) as live:
+            self.assertEqual(os.listdir(self.folder), ["data"])
+            live.compact()
+        self.assertEqual(self.rows(), self.states()[-1])
+
+
+class Crashes(Saving):
+    def child(self, code, **options):
+        return subprocess.Popen(
+            [sys.executable, "-c", "from tests.test_save import *\nimport sys\npath = sys.argv[1]\n" + code,
+             str(self.path)],
+            cwd=Path(__file__).parents[1], stdout=subprocess.PIPE, **options)
+
+    def test_killed(self):
+        """Killed at any moment, also while compacting: every acknowledged change is there."""
+        rng = random.Random(3)
+        for sync in (True, False):
+            self.path.unlink(missing_ok=True)
+            start = 0
+            for _ in range(12):
+                p = self.child(
+                    f"live = t.start(path, sync={sync})\n"
+                    "i = len(live.rows())\n"
+                    "while True:\n"
+                    "    live.push(insert={t: [('a', i)]})\n"
+                    "    i += 1\n"
+                    "    print(i, flush=True)\n"
+                    "    if i % 7 == 0: live.compact()\n")
+                acknowledged = start
+                for _ in range(rng.randint(1, 60)):
+                    acknowledged = int(p.stdout.readline())
+                p.send_signal(signal.SIGKILL)
+                rest = p.stdout.read().split(b"\n")[:-1]
+                p.stdout.close()
+                p.wait()
+                acknowledged = int(rest[-1]) if rest else acknowledged
+                got = self.rows()
+                self.assertEqual(got, {("a", i): 1 for i in range(len(got))})
+                self.assertIn(len(got) - acknowledged, (0, 1))
+                self.assertEqual(os.listdir(self.folder), ["data"])
+                start = len(got)
+
+    def test_disk_full(self):
+        """A change that does not fit is refused, and the query carries on without it."""
+        p = self.child(
+            "import resource, os\n"
+            "live = total.start(path)\n"
+            "live.push(insert={t: [('a', 1)]})\n"
+            "size = os.path.getsize(path)\n"
+            "resource.setrlimit(resource.RLIMIT_FSIZE, (size + 200, size + 200))\n"
+            "try: live.push(insert={t: [('b' * 50, i) for i in range(50)]})\n"
+            "except Error as e: assert 'cannot save' in str(e), e\n"
+            "else: raise SystemExit('not refused')\n"
+            "assert os.path.getsize(path) == size and live.rows() == {('a', 1): 1}\n"
+            "live.push(insert={t: [('a', 2)]})\n"
+            "resource.setrlimit(resource.RLIMIT_FSIZE, (60, size + 200))\n"
+            "try: live.compact()\n"
+            "except Error as e: assert 'cannot save' in str(e), e\n"
+            "else: raise SystemExit('not refused')\n"
+            "assert os.listdir(os.path.dirname(path)) == ['data']\n"
+            "resource.setrlimit(resource.RLIMIT_FSIZE, (size + 200, size + 200))\n"
+            "live.push(insert={t: [('a', 3)]})\n"
+            "assert live.rows() == {('a', 6): 1}\n"
+            "print('fine')\n")
+        out = p.communicate()[0]
+        self.assertEqual((p.returncode, out.strip()), (0, b"fine"))
+        self.assertEqual(self.rows(total), {("a", 6): 1})
+        self.assertEqual(os.listdir(self.folder), ["data"])
+
+
+if __name__ == "__main__":
+    unittest.main()

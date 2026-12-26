@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-#define DBSPMINI_ABI 1
+#define DBSPMINI_ABI 2
 /* The ABI of the loaded library; compare with DBSPMINI_ABI. */
 int dbspmini_abi(void);
 
@@ -28,6 +28,22 @@ typedef struct dbspmini dbspmini;
 dbspmini *dbspmini_open(const char *query, char **error);
 void dbspmini_close(dbspmini *db);
 void dbspmini_free(void *p);
+
+/* Like dbspmini_open, but keeps the query's input in a file, which is created if it
+ * does not exist. If it does, the query starts with what is in it. Any query over
+ * the same tables can open the file, one at a time.
+ *
+ * If `sync` is not 0, a push returns only when its change is on the disk. If it is
+ * 0, pushes are much faster and a crash of the program loses nothing, but a crash of
+ * the whole computer can lose the last changes, back to some point after the last
+ * dbspmini_sync. Either way the file holds whole changes, in order. */
+dbspmini *dbspmini_open_file(const char *query, const char *path, int sync, char **error);
+/* Wait until every change is on the disk. Returns 0, or -1 and sets *error. If the
+ * disk reports an error, pushes fail from then on and the file must be opened again. */
+int dbspmini_sync(dbspmini *db, char **error);
+/* The file grows with every change. This rewrites it to hold each present row once.
+ * A crash leaves either the old file or the new one. Returns as dbspmini_sync does. */
+int dbspmini_compact(dbspmini *db, char **error);
 
 /* The result's columns, one "name type" per line. Lives as long as db. */
 const char *dbspmini_columns(const dbspmini *db);

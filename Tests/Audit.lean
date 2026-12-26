@@ -41,3 +41,7 @@ import DBSPminiFFI
 #guard_msgs in #print axioms DBSPmini.Op.reduceOn
 /-- info: 'DBSPmini.Op.labelled' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms DBSPmini.Op.labelled
+/-- info: 'DBSPmini.FFI.Session.reopen_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms DBSPmini.FFI.Session.reopen_correct
+/-- info: 'DBSPmini.FFI.Session.snapshot_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms DBSPmini.FFI.Session.snapshot_correct

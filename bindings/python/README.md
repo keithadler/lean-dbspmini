@@ -16,6 +16,8 @@ live.push(delete={orders: [(1, 25)]}, insert={orders: [(1, 40)]})
 live.rows()                                                      # {('west', 40): 1}
 ```
 
+`revenue.start("sales.dbspmini")` keeps the data in a file, which survives crashes.
+
 The engine is proved. Reading queries, moving rows in and out, and this Python code
 are tested.
 

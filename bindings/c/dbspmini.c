@@ -1,4 +1,5 @@
 #include "dbspmini.h"
+#include "journal.h"
 #include <lean/lean.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -7,7 +8,13 @@
 
 /* The compiled Lean functions. Each takes ownership of its arguments. */
 extern lean_object *dbspmini_lean_open(lean_object *);
-extern lean_object *dbspmini_lean_push(lean_object *, lean_object *);
+extern lean_object *dbspmini_lean_decode(lean_object *, lean_object *);
+extern lean_object *dbspmini_lean_apply(lean_object *, lean_object *);
+extern lean_object *dbspmini_lean_tables(lean_object *);
+extern lean_object *dbspmini_lean_total(lean_object *);
+extern lean_object *dbspmini_lean_total_add(lean_object *, lean_object *, lean_object *);
+extern lean_object *dbspmini_lean_total_input(lean_object *);
+extern lean_object *dbspmini_lean_total_bytes(lean_object *, lean_object *);
 extern lean_object *dbspmini_lean_view(lean_object *);
 extern lean_object *dbspmini_lean_columns(lean_object *);
 extern lean_object *initialize_lean_x2ddbspmini_DBSPminiFFI(uint8_t builtin);
@@ -19,6 +26,7 @@ struct dbspmini {
   pthread_mutex_t lock; /* held while anything reachable from session is used */
   lean_object *session;
   char *columns;
+  journal *file; /* NULL if the query is not saved */
 };
 
 static void die(const char *why) {
@@ -81,6 +89,25 @@ static char *copy_string(lean_object *s) {
   return p;
 }
 
+static lean_object *to_bytes(const uint8_t *p, size_t len) {
+  lean_object *b = lean_alloc_sarray(1, len, len);
+  if (len) memcpy(lean_sarray_cptr(b), p, len);
+  return b;
+}
+
+/* Unwraps an `Except String α`: the value, owned, or NULL after setting *error. */
+static lean_object *result(lean_object *r, char **error) {
+  lean_object *v = NULL;
+  if (lean_obj_tag(r) == 1) {
+    v = lean_ctor_get(r, 0);
+    lean_inc(v);
+  } else if (error) {
+    *error = copy_string(lean_ctor_get(r, 0));
+  }
+  lean_dec(r);
+  return v;
+}
+
 static uint8_t *copy_bytes(lean_object *b, size_t *len) {
   *len = lean_sarray_size(b);
   uint8_t *p = grab(*len);
@@ -100,29 +127,103 @@ int dbspmini_abi(void) { return DBSPMINI_ABI; }
 void dbspmini_free(void *p) { free(p); }
 
 dbspmini *dbspmini_open(const char *query, char **error) {
-  dbspmini *db = NULL;
   enter_thread(); /* no lock: nobody else can see these objects yet */
-  lean_object *r = dbspmini_lean_open(lean_mk_string(query));
-  if (lean_obj_tag(r) == 1) {
-    db = grab(sizeof *db);
-    if (pthread_mutex_init(&db->lock, NULL)) die("cannot create a lock");
-    db->session = lean_ctor_get(r, 0);
-    lean_inc(db->session);
-    lean_inc(db->session);
-    lean_object *cols = dbspmini_lean_columns(db->session);
-    db->columns = copy_string(cols);
-    lean_dec(cols);
-  } else if (error) {
-    *error = copy_string(lean_ctor_get(r, 0));
-  }
-  lean_dec(r);
+  lean_object *session = result(dbspmini_lean_open(lean_mk_string(query)), error);
+  if (!session) return NULL;
+  dbspmini *db = grab(sizeof *db);
+  if (pthread_mutex_init(&db->lock, NULL)) die("cannot create a lock");
+  db->session = session;
+  db->file = NULL;
+  lean_inc(session);
+  lean_object *cols = dbspmini_lean_columns(session);
+  db->columns = copy_string(cols);
+  lean_dec(cols);
   return db;
+}
+
+/* Applies a checked change, owned, and returns what changed in the result. */
+static lean_object *apply(dbspmini *db, lean_object *input) {
+  lean_object *pair = dbspmini_lean_apply(db->session, input);
+  db->session = lean_ctor_get(pair, 0);
+  lean_object *out = lean_ctor_get(pair, 1);
+  lean_inc(db->session);
+  lean_inc(out);
+  /* Drop the pair now: the session is then unshared and updates in place. */
+  lean_dec(pair);
+  return out;
+}
+
+/* ---- Saving ---- */
+
+struct sum {
+  dbspmini *db;
+  lean_object *total;
+  int apply_first; /* apply the next change to db instead of adding it up */
+};
+
+static int add_change(void *ctx, const uint8_t *change, size_t len, char **error) {
+  struct sum *s = ctx;
+  if (s->apply_first) {
+    s->apply_first = 0;
+    lean_inc(s->db->session);
+    lean_object *d = result(dbspmini_lean_decode(s->db->session, to_bytes(change, len)), error);
+    if (!d) return -1;
+    lean_dec(apply(s->db, d));
+    return 0;
+  }
+  lean_inc(s->db->session);
+  s->total = result(dbspmini_lean_total_add(s->db->session, s->total, to_bytes(change, len)), error);
+  return s->total ? 0 : -1;
+}
+
+dbspmini *dbspmini_open_file(const char *query, const char *path, int sync, char **error) {
+  dbspmini *db = dbspmini_open(query, error);
+  if (!db) return NULL;
+  lean_inc(db->session);
+  lean_object *tables = dbspmini_lean_tables(db->session);
+  struct sum s = {db, dbspmini_lean_total(lean_box(0)), 1};
+  db->file = journal_open(path, lean_string_cstr(tables), sync, add_change, &s, error);
+  lean_dec(tables);
+  if (!db->file) {
+    if (s.total) lean_dec(s.total);
+    dbspmini_close(db);
+    return NULL;
+  }
+  lean_dec(apply(db, dbspmini_lean_total_input(s.total)));
+  return db;
+}
+
+int dbspmini_sync(dbspmini *db, char **error) {
+  enter(db);
+  int bad = db->file ? journal_sync(db->file, error) : 0;
+  leave(db);
+  return bad;
+}
+
+int dbspmini_compact(dbspmini *db, char **error) {
+  int bad = 0;
+  enter(db);
+  if (db->file) {
+    struct sum s = {db, dbspmini_lean_total(lean_box(0)), 0};
+    bad = journal_each(db->file, add_change, &s, error);
+    if (!bad) {
+      lean_inc(db->session);
+      lean_object *b = result(dbspmini_lean_total_bytes(db->session, s.total), error);
+      s.total = NULL;
+      bad = b ? journal_replace(db->file, lean_sarray_cptr(b), lean_sarray_size(b), error) : -1;
+      if (b) lean_dec(b);
+    }
+    if (s.total) lean_dec(s.total);
+  }
+  leave(db);
+  return bad;
 }
 
 void dbspmini_close(dbspmini *db) {
   if (!db) return;
   enter(db);
   lean_dec(db->session);
+  journal_close(db->file);
   leave(db);
   pthread_mutex_destroy(&db->lock);
   free(db->columns);
@@ -134,19 +235,17 @@ const char *dbspmini_columns(const dbspmini *db) { return db->columns; }
 int dbspmini_push_bytes(dbspmini *db, const uint8_t *change, size_t len,
                         uint8_t **out, size_t *out_len, char **error) {
   enter(db);
-  lean_object *bytes = lean_alloc_sarray(1, len, len);
-  if (len) memcpy(lean_sarray_cptr(bytes), change, len);
-  lean_object *pair = dbspmini_lean_push(db->session, bytes);
-  db->session = lean_ctor_get(pair, 0);
-  lean_object *res = lean_ctor_get(pair, 1);
   lean_inc(db->session);
-  lean_inc(res);
-  /* Drop the pair now: the session is then unshared and updates in place. */
-  lean_dec(pair);
-  int ok = lean_obj_tag(res) == 1;
-  if (ok) *out = copy_bytes(lean_ctor_get(res, 0), out_len);
-  else if (error) *error = copy_string(lean_ctor_get(res, 0));
-  lean_dec(res);
+  lean_object *input = result(dbspmini_lean_decode(db->session, to_bytes(change, len)), error);
+  /* Saved once it is known to be good, and applied once it is saved. */
+  int ok = input && !(db->file && journal_append(db->file, change, len, error));
+  if (ok) {
+    lean_object *b = apply(db, input);
+    *out = copy_bytes(b, out_len);
+    lean_dec(b);
+  } else if (input) {
+    lean_dec(input);
+  }
   leave(db);
   return ok ? 0 : -1;
 }

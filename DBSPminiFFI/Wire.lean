@@ -127,5 +127,21 @@ def runs (ts : Tables) (b : ByteArray) : Nat → Nat → Input → Except String
 def decode (ts : Tables) (b : ByteArray) : Except String Input :=
   runs ts b (b.size + 1) 0 []
 
+/-- Rows of one table, in runs of at most a million. `fuel` bounds their number. -/
+def putRuns (name : String) (width : Nat) : Nat → ByteArray → Input → ByteArray
+  | 0, b, _ | _, b, [] => b
+  | fuel + 1, b, rs =>
+    let now := rs.take 1000000
+    let b := putU32 (putU32 (putText b name) width) now.length
+    let b := now.foldl (fun b r => r.1.2.foldl putValue (putValue b (.int r.2))) b
+    putRuns name width fuel b (rs.drop 1000000)
+
+/-- The inverse of `decode`, up to the order of rows. `Session.snapshot` checks
+that whenever it matters. -/
+def encode (ts : Tables) (x : Input) : ByteArray :=
+  ts.zipIdx.foldl (fun b ((name, s), j) =>
+    let rs := x.filter (·.1.1 = j)
+    putRuns name s.length rs.length b rs) .empty
+
 end Wire
 end DBSPmini.FFI

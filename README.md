@@ -101,6 +101,19 @@ def access : Query (Batch (Nat × Nat) × Batch (Nat × Nat)) (Batch (Nat × Nat
   Query.fst.reach Query.snd
 ```
 
+### Keep it on disk
+
+Give `start` a file name, and the data is still there the next time, even if the
+program or the computer crashed in between. This works from Python, Rust and C.
+
+```python
+with revenue.start("sales.dbspmini") as live:
+    live.push(insert={orders: [(1, 40)], customers: [(1, "west")]})
+
+with revenue.start("sales.dbspmini") as live:
+    print(live.rows())  # {('west', 40): 1}
+```
+
 ## What is proved
 
 Every `Query` holds three things: `spec`, a plain definition that computes the answer
@@ -123,7 +136,8 @@ if one of the audited theorems starts to depend on a new axiom
 | Proved | Tested only | Trusted |
 |---|---|---|
 | Every operator and every combination of them | Reading query text, and turning rows into bytes and back | Lean's kernel, compiler and runtime |
-| The faster one-pass versions of operators | The C, Python and Rust code | The C compiler |
+| The faster one-pass versions of operators | The C, Python and Rust code, including the file format | The C compiler |
+| Reopening a file: adding up its changes gives the same answer as replaying them | Surviving crashes and noticing damaged files | The disk, when it says data is written |
 
 A proof also cannot tell you that you asked the right question. That is why each
 definition comes with a short theorem saying what it means: `weight_joinSpec`,
@@ -193,7 +207,8 @@ Smallest value of a group, always deleting the current smallest:
 - Recursion covers reachability only, not shortest paths or arbitrary recursive rules.
 - One query uses one core. Separate queries run in parallel from Rust and C, but gain
   little from threads in Python.
-- Everything is in memory. Nothing is saved to disk.
+- All data has to fit in memory. A file keeps the input, not the engine's state, so
+  opening it takes about as long as a first load. The Lean library itself has no saving.
 - The bindings run on macOS 15 or later on Apple silicon, and on Linux with glibc 2.34
   or later (such as Ubuntu 22.04) on x86-64 and ARM. Not on Intel Macs or Windows.
 - On Linux they need Lean's whole shared runtime, a file of about 250 MB. The Python

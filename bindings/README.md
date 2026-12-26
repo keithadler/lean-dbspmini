@@ -94,10 +94,13 @@ A query used twice in the text is computed twice.
 **Proved:** every query you can write becomes a `Query` in Lean, which cannot
 exist without its correctness proof. `Session.view_correct` states the result for
 this library: after any decoded changes, the rows held are those of a full
-recomputation.
+recomputation. `Session.reopen_correct` states that adding up saved changes gives the same
+result as replaying them, and `Session.snapshot_correct` that compacting keeps every count.
 
 **Tested, not proved:** reading the query text, turning rows into bytes and back,
-and the C, Python and Rust code. What each word of the query text means is
+and the C, Python and Rust code, including everything about files. The tests cut a file at
+every byte, change every byte, lose random blocks, kill the program while it writes, and
+fill the disk. What each word of the query text means is
 *defined* by `Plan.query` in [`Compile.lean`](../DBSPminiFFI/Compile.lean), which
 is short enough to read.
 
@@ -128,6 +131,44 @@ Revenue per region, one order changed, on Apple silicon (`bench.py` and
 Loading is still the weak point: the first load is many times slower than computing
 the answer once by hand. Load many rows in one `push` rather than one at a time,
 and rows of the same table together.
+
+## Saving to a file
+
+| | Python | Rust | C |
+|---|---|---|---|
+| open or create | `query.start(path)` | `Live::open_file(text, path, Save::EveryChange)` | `dbspmini_open_file(text, path, 1, &error)` |
+| faster pushes | `query.start(path, sync=False)` | `Save::OnSync` | `0` instead of `1` |
+| wait for the disk | `live.sync()` | `live.sync()` | `dbspmini_sync` |
+| shrink the file | `live.compact()` | `live.compact()` | `dbspmini_compact` |
+
+**What a crash can lose.** With `sync` on, nothing: `push` returns when the change is on
+the disk. With `sync` off, a crash of the program loses nothing, and a crash of the whole
+computer can lose the last changes, but none from before the last `sync()`. A file never
+holds half a change, or a later change without the earlier ones.
+
+**What it costs.** Revenue per region over 1,000,000 orders, from Rust on an Apple silicon
+Mac (`cargo run --release --example save`):
+
+| | one change | reopen |
+|---|---:|---:|
+| not saved | 3.6 µs | – |
+| `sync` off | 5.8 µs | 1.5 s after 100,000 changes, 0.8 s once compacted |
+| `sync` on | 4.2 ms | |
+
+With `sync` on almost all of the time is the disk's, and it is the same for one row or
+many, so push rows together.
+
+- The file grows with every change until you call `compact`, which takes about 2.5 s for
+  a million rows, and pushes to that query wait. A crash meanwhile leaves the old file.
+- The file holds the rows pushed, not the result. Any query over exactly the same tables
+  can open it, but only one at a time.
+- A damaged file is refused, not guessed at. The exception is damage to the very last
+  change, which looks the same as a crash while writing it: that change is dropped.
+- If the disk is full, the push fails and has no effect. If the disk reports an error
+  while flushing, the query stops accepting changes until you open the file again.
+- Use a local disk. Locks and flushes are not reliable on every network drive.
+
+The format is described in [`journal.h`](c/journal.h).
 
 ## Threads
 

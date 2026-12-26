@@ -19,6 +19,8 @@
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::fmt;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::ptr::{null_mut, NonNull};
 
 mod sys {
@@ -30,6 +32,14 @@ mod sys {
     extern "C" {
         pub fn dbspmini_abi() -> c_int;
         pub fn dbspmini_open(query: *const c_char, error: *mut *mut c_char) -> *mut Db;
+        pub fn dbspmini_open_file(
+            query: *const c_char,
+            path: *const c_char,
+            sync: c_int,
+            error: *mut *mut c_char,
+        ) -> *mut Db;
+        pub fn dbspmini_sync(db: *mut Db, error: *mut *mut c_char) -> c_int;
+        pub fn dbspmini_compact(db: *mut Db, error: *mut *mut c_char) -> c_int;
         pub fn dbspmini_close(db: *mut Db);
         pub fn dbspmini_free(p: *mut c_void);
         pub fn dbspmini_columns(db: *const Db) -> *const c_char;
@@ -45,7 +55,8 @@ mod sys {
     }
 }
 
-/// The engine refused a query or a change. A refused change has no effect.
+/// The engine refused a query or a change, or a file could not be used.
+/// A refused change has no effect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error(String);
 
@@ -237,6 +248,16 @@ impl Reader<'_> {
     }
 }
 
+/// When a change pushed to a query with a file is safe on the disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Save {
+    /// When `push` returns.
+    EveryChange,
+    /// When `sync` returns. Much faster. A crash of the program loses nothing, but one
+    /// of the whole computer can lose the changes since the last `sync`.
+    OnSync,
+}
+
 /// A running query and its up-to-date result.
 pub struct Live {
     db: NonNull<sys::Db>,
@@ -264,15 +285,34 @@ unsafe fn take_rows(p: *mut u8, n: usize) -> Vec<Row> {
 impl Live {
     /// Check a query and start running it, with empty tables.
     pub fn open(query: &str) -> Result<Self, Error> {
+        Self::start(query, None)
+    }
+
+    /// Like `open`, but keeps the rows pushed in a file, which is created if it does not
+    /// exist. If it does, the query starts with what is in it. Any query over the same
+    /// tables can open the file, one at a time.
+    pub fn open_file(query: &str, path: impl AsRef<Path>, save: Save) -> Result<Self, Error> {
+        let path = CString::new(path.as_ref().as_os_str().as_bytes())
+            .map_err(|_| Error("a path cannot contain a zero character".into()))?;
+        Self::start(query, Some((&path, save)))
+    }
+
+    fn start(query: &str, file: Option<(&CStr, Save)>) -> Result<Self, Error> {
         let text = CString::new(query)
             .map_err(|_| Error("a query cannot contain a zero character".into()))?;
         let mut err = null_mut();
         // SAFETY: `text` is NUL-terminated and outlives the call; `err` is set on failure.
         unsafe {
-            if sys::dbspmini_abi() != 1 {
+            if sys::dbspmini_abi() != 2 {
                 return Err(Error("libdbspmini is a different version; rebuild it".into()));
             }
-            NonNull::new(sys::dbspmini_open(text.as_ptr(), &mut err))
+            NonNull::new(match file {
+                None => sys::dbspmini_open(text.as_ptr(), &mut err),
+                Some((path, save)) => {
+                    let sync = c_int::from(save == Save::EveryChange);
+                    sys::dbspmini_open_file(text.as_ptr(), path.as_ptr(), sync, &mut err)
+                }
+            })
                 .map(|db| Live { db })
                 .ok_or_else(|| take_error(err))
         }
@@ -289,6 +329,30 @@ impl Live {
                 return Err(take_error(err));
             }
             Ok(take_rows(out, len))
+        }
+    }
+
+    /// Wait until every change is on the disk. Only needed with `Save::OnSync`.
+    pub fn sync(&mut self) -> Result<(), Error> {
+        self.file(sys::dbspmini_sync)
+    }
+
+    /// Shrink the file, which grows with every change, to the rows now present.
+    pub fn compact(&mut self) -> Result<(), Error> {
+        self.file(sys::dbspmini_compact)
+    }
+
+    fn file(
+        &mut self,
+        action: unsafe extern "C" fn(*mut sys::Db, *mut *mut c_char) -> c_int,
+    ) -> Result<(), Error> {
+        let mut err = null_mut();
+        // SAFETY: `db` is open, and `err` is set on failure.
+        unsafe {
+            match action(self.db.as_ptr(), &mut err) {
+                0 => Ok(()),
+                _ => Err(take_error(err)),
+            }
         }
     }
 

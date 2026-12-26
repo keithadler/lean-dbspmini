@@ -10,12 +10,13 @@ import weakref
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Tuple, Union
 
-ABI = 1
+ABI = 2
 Row = Tuple[Union[int, str, bool], ...]
 
 
 class Error(Exception):
-    """The engine refused a query or a change. A refused change has no effect."""
+    """The engine refused a query or a change, or a file could not be used.
+    A refused change has no effect."""
 
 
 def _load() -> ctypes.CDLL:
@@ -37,6 +38,9 @@ def _load() -> ctypes.CDLL:
     for name, result, args in [
         ("abi", ctypes.c_int, []),
         ("open", ptr, [ctypes.c_char_p, ctypes.POINTER(ptr)]),
+        ("open_file", ptr, [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(ptr)]),
+        ("sync", ctypes.c_int, [ptr, ctypes.POINTER(ptr)]),
+        ("compact", ctypes.c_int, [ptr, ctypes.POINTER(ptr)]),
         ("close", None, [ptr]),
         ("free", None, [ptr]),
         ("columns", ctypes.c_char_p, [ptr]),
@@ -171,12 +175,20 @@ Rows = Mapping[Any, Iterable[Row]]
 class Live:
     """A running query and its up-to-date result."""
 
-    def __init__(self, text: str):
-        """Start a query given as text. Usually called through Query.start()."""
+    def __init__(self, text: str, path: Union[None, str, bytes, "os.PathLike[Any]"] = None,
+                 sync: bool = True):
+        """Start a query given as text. Usually called through Query.start(), which
+        explains the arguments."""
         if "\0" in text:
             raise Error("a query cannot contain a zero character")
         err = ctypes.c_void_p()
-        db = _lib.dbspmini_open(text.encode(), ctypes.byref(err))
+        if path is None:
+            db = _lib.dbspmini_open(text.encode(), ctypes.byref(err))
+        else:
+            name = os.fsencode(path)
+            if b"\0" in name:
+                raise ValueError("a path cannot contain a zero character")
+            db = _lib.dbspmini_open_file(text.encode(), name, bool(sync), ctypes.byref(err))
         if not db:
             raise _take_error(err)
         self._db = db
@@ -211,8 +223,22 @@ class Live:
         _lib.dbspmini_view_bytes(self._open(), ctypes.byref(p), ctypes.byref(size))
         return dict(_decode(_take_bytes(p, size)))
 
+    def sync(self) -> None:
+        """Wait until every change is on the disk. Only needed with sync=False."""
+        self._file("sync")
+
+    def compact(self) -> None:
+        """Shrink the file, which grows with every change, to the rows now present."""
+        self._file("compact")
+
+    def _file(self, action: str) -> None:
+        err = ctypes.c_void_p()
+        if getattr(_lib, "dbspmini_" + action)(self._open(), ctypes.byref(err)):
+            raise _take_error(err)
+
     def close(self) -> None:
-        """Free the engine's memory now rather than when this is garbage collected."""
+        """Free the engine's memory, and the file if there is one, now rather than when
+        this is garbage collected."""
         self._close()
 
     def _open(self) -> int:

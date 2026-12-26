@@ -12,12 +12,12 @@ root = Path(__file__).resolve().parents[1]
 blocks = re.findall(r"```(\w+)\n(.*?)```", (root / "README.md").read_text("utf-8"), re.S)
 
 
-def run(command, code, suffix, **options):
+def run(command, code, suffix, folder=root):
     with tempfile.TemporaryDirectory() as d:
         file = Path(d, "example" + suffix)
         file.write_text(code, "utf-8")
-        r = subprocess.run([*command, str(file)], cwd=root, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, **options)
+        r = subprocess.run([*command, str(file)], cwd=folder or d, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT)
     out = r.stdout.decode().strip()
     if r.returncode:
         sys.exit(f"a README example failed:\n{code}\n{out}")
@@ -25,8 +25,9 @@ def run(command, code, suffix, **options):
 
 
 python = "".join(c for kind, c in blocks if kind == "python")
-want = [l.split("# ", 1)[1].strip() for l in python.splitlines() if l.startswith("print(")]
-got = run([sys.executable], f"import sys; sys.path.insert(0, 'bindings/python')\n{python}", ".py")
+want = [l.split("# ", 1)[1].strip() for l in python.splitlines() if l.lstrip().startswith("print(")]
+got = run([sys.executable], f"import sys; sys.path.insert(0, {str(root / 'bindings/python')!r})\n{python}",
+          ".py", folder=None)
 assert want and got.splitlines() == want, f"expected {want}, got {got}"
 
 lean = [c for kind, c in blocks if kind == "lean"]

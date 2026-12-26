@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Mapping, Sequence, Tuple, Union
+import os
+from typing import Any, Dict, List, Mapping, Sequence, Tuple, Union
 
 from ._engine import Live
 
@@ -152,9 +153,18 @@ class Query:
         """All (a, b) joined by a path of one or more (from, to) edges."""
         return self._with(f"(closure {self._body})")
 
-    def start(self) -> "Live":
-        """Check the query and start running it, with empty tables."""
-        return Live(self.text)
+    def start(self, path: Union[None, str, bytes, "os.PathLike[Any]"] = None, *,
+              sync: bool = True) -> "Live":
+        """Check the query and start running it, with empty tables.
+
+        With a path, the rows pushed are kept in that file, and starting again with it
+        continues where the last run stopped. Any query over the same tables can use the
+        file, one at a time.
+
+        push then returns when its change is on the disk. With sync=False it is much
+        faster, and a crash of the program still loses nothing, but a crash of the whole
+        computer can lose the changes since the last call of sync()."""
+        return Live(self.text, path, sync)
 
 
 class Group:

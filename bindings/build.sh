@@ -11,9 +11,11 @@ out=bindings/lib
 lean=$(lake env lean --print-prefix)
 mkdir -p "$out"
 archives=$(find .lake/build/lib -name 'lib*DBSPminiFFI.a' -o -name 'lib*DBSPmini.a' | sort -r)
-${CC:-cc} -c -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Werror -fPIC \
-  -isystem "$lean/include" -o "$out/shim.o" bindings/c/dbspmini.c
-symbols="abi open close free columns change_new change_free change_clear row int bool str strn \
+for c in dbspmini journal; do
+  ${CC:-cc} -c -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Werror -fPIC \
+    -isystem "$lean/include" -o "$out/$c.o" "bindings/c/$c.c"
+done
+symbols="abi open open_file sync compact close free columns change_new change_free change_clear row int bool str strn \
 push view rows_free next count width cell push_bytes view_bytes"
 # Only the C interface is visible, so nothing inside can clash with the host.
 case "$(uname -s)" in
@@ -35,8 +37,8 @@ case "$(uname -s)" in
   *) echo "unsupported system: $(uname -s)" >&2; exit 1 ;;
 esac
 # shellcheck disable=SC2086
-${CC:-cc} -shared -o "$out/$lib" "$out/shim.o" $archives -L"$lean/lib/lean" -L"$lean/lib" $link
-rm -f "$out/shim.o" "$out/exports"
+${CC:-cc} -shared -o "$out/$lib" "$out/dbspmini.o" "$out/journal.o" $archives -L"$lean/lib/lean" -L"$lean/lib" $link
+rm -f "$out/dbspmini.o" "$out/journal.o" "$out/exports"
 # The library contains Lean's runtime and the libraries it uses, such as GMP.
 cp "$lean/LICENSE" "$out/LICENSE-Lean"
 cp "$lean/LICENSES" "$out/LICENSES-Lean-runtime"

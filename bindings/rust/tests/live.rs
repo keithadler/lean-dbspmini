@@ -1,4 +1,4 @@
-use dbspmini::{row, Change, Error, Live, Value};
+use dbspmini::{row, Change, Error, Live, Save, Value};
 
 const TOTALS: &str = "(query (tables (table t (k str) (v int))) (sum (table t) (k) v total))";
 
@@ -72,4 +72,20 @@ fn reads_from_many_threads_at_once() {
     });
     let out = live.push(Change::new().delete("t", row!["a", 1])).unwrap();
     assert_eq!(out[0].count(), Some(-1));
+}
+
+#[test]
+fn saves_to_a_file() -> Result<(), Error> {
+    let path = std::env::temp_dir().join(format!("dbspmini-test-{}", std::process::id()));
+    for save in [Save::EveryChange, Save::OnSync] {
+        let mut live = Live::open_file(TOTALS, &path, save)?;
+        live.push(Change::new().insert("t", row!["a", 1]))?;
+        live.sync()?;
+        live.compact()?;
+        assert!(Live::open_file(TOTALS, &path, save).is_err());
+    }
+    let live = Live::open_file(TOTALS, &path, Save::EveryChange)?;
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(live.rows()[0].values, row!["a", 2]);
+    Ok(())
 }
