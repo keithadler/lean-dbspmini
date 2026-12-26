@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1056" height="212" viewBox="0 0 1056 212" role="img" aria-labelledby="title desc">
+  <title id="title">One deletion changes two result rows</title>
+  <desc id="desc">West has orders for 25 and 10 dollars. Deleting the 25 dollar order removes the old total of 35 and adds the new total of 10.</desc>
+  <rect width="1056" height="212" rx="18" fill="#10181e"/>
+  <g font-family="Helvetica, Arial, sans-serif" fill="#fdf4df">
+    <g font-size="18" letter-spacing="2" font-weight="bold" fill="#abbcc4">
+      <text x="42" y="47">WEST ORDERS</text>
+      <text x="411" y="47">INPUT CHANGE</text>
+      <text x="759" y="47">RESULT CHANGES</text>
+    </g>
+    <g font-size="42" font-weight="bold">
+      <text x="42" y="115">$25 + $10</text>
+      <text x="411" y="115" fill="#ff9966">Delete $25</text>
+    </g>
+    <g fill="#c7d1d6" font-size="24">
+      <text x="43" y="164">Total  $35</text>
+      <text x="412" y="164">One order left</text>
+    </g>
+    <g font-family="Menlo, 'DejaVu Sans Mono', monospace" font-weight="bold" font-size="31">
+      <text x="758" y="105" fill="#ff9966">− west   $35</text>
+      <text x="758" y="163" fill="#89edbf">+ west   $10</text>
+    </g>
+  </g>
+  <g fill="none" stroke="#7e979f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M300 106h54m-15-15 15 15-15 15M657 106h54m-15-15 15 15-15 15"/>
+  </g>
+</svg>
