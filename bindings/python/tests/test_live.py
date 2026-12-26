@@ -64,6 +64,15 @@ class Basics(unittest.TestCase):
         for v in (2**63 - 1, -2**63, 2**63, -2**63 - 1):
             self.assertEqual(live.push_counts([(t, (v,), v)]), [((v,), v)])
 
+    def test_large_literals_cells_and_counts(self):
+        t = table("t", a=int)
+        n = -(10**5000 + 123)
+        with t.where(col("a") == n).start() as live:
+            self.assertEqual(live.push_counts([(t, (n,), n)]), [((n,), n)])
+            self.assertEqual(live.rows(), {(n,): n})
+            self.assertEqual(live.push_counts([(t, (n,), -n)]), [((n,), -n)])
+            self.assertEqual(live.rows(), {})
+
     def test_any_column_name(self):
         """Names of Python parameters are ordinary column names."""
         t = table("t", name=str, columns=int, self=int)

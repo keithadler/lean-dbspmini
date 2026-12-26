@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any, Dict, List, Mapping, Sequence, Tuple, Union
 
-from ._engine import Live
+from ._engine import Live, _int_text
 
 _TYPES = {int: "int", str: "str", bool: "bool", "int": "int", "str": "str", "bool": "bool"}
 
@@ -62,7 +62,7 @@ def lit(value: Union[int, str, bool]) -> Expr:
     if isinstance(value, bool):
         return Expr("true" if value else "false")
     if isinstance(value, int):
-        return Expr(str(int(value)))
+        return Expr(_int_text(value))
     if isinstance(value, str):
         return Expr('"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"')
     raise TypeError(f"expected int, str or bool, not {type(value).__name__}")

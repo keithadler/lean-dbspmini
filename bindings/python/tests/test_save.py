@@ -55,6 +55,15 @@ class Basics(Saving):
         # Another query over the same tables.
         self.assertEqual(self.rows(), {("é\0", 2**80): 1, ("gone", 1): -1})
 
+    def test_large_result_after_commit(self):
+        # Each input fits Python's default decimal conversion limit. Their
+        # product exceeds it, and the push has already committed by decode time.
+        n = 10**2500 + 1
+        query = t.select(square=col("v") * col("v"))
+        with query.start(self.path) as live:
+            self.assertEqual(live.push(insert={t: [("a", n)]}), [((n * n,), 1)])
+        self.assertEqual(self.rows(query), {(n * n,): 1})
+
     def test_agrees_with_memory(self):
         rng = random.Random(1)
         memory, saved = total.start(), total.start(self.path, sync=False)

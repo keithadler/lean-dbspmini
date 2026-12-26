@@ -8,6 +8,7 @@ import struct
 import sys
 import threading
 import weakref
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Tuple, Union
 
@@ -75,13 +76,22 @@ def _text(s: str) -> bytes:
     return struct.pack("<I", len(b)) + b
 
 
+def _int_text(v: int) -> str:
+    """Keep exact integers without changing Python's process-wide digit limit."""
+    n = int(v)
+    try:
+        return str(n)
+    except ValueError:
+        return str(Decimal(n))
+
+
 def _value(v: Any) -> bytes:
     if isinstance(v, bool):
         return b"\x02\x01" if v else b"\x02\x00"
     if isinstance(v, int):
         if -(1 << 63) <= v < 1 << 63:
             return struct.pack("<Bq", 0, v)
-        return b"\x03" + _text(str(int(v)))
+        return b"\x03" + _text(_int_text(v))
     if isinstance(v, str):
         return b"\x01" + _text(v)
     raise TypeError(f"expected int, str or bool, not {type(v).__name__}")
@@ -159,7 +169,14 @@ def _decode(b: bytes) -> List[Tuple[Row, int]]:
         n = struct.unpack_from("<I", b, pos + 1)[0]
         s = b[pos + 5:pos + 5 + n].decode()
         pos += 5 + n
-        return int(s) if tag == 3 else s
+        if tag != 3:
+            return s
+        # Only the engine emits these decimal digits. A computed result can
+        # exceed Python's conversion limit even when all inputs fit.
+        try:
+            return int(s)
+        except ValueError:
+            return int(Decimal(s))
 
     rows = []
     while pos < len(b):
