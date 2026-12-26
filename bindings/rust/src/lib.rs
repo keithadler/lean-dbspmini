@@ -242,7 +242,7 @@ pub struct Live {
     db: NonNull<sys::Db>,
 }
 
-// SAFETY: the library locks around every use of the engine and allows a query
+// SAFETY: the library locks a query around every use of it and allows a query
 // to be used from any thread; `&mut self` and ownership rule out use after close.
 unsafe impl Send for Live {}
 unsafe impl Sync for Live {}
@@ -295,7 +295,7 @@ impl Live {
     /// The whole current result, in no particular order.
     pub fn rows(&self) -> Vec<Row> {
         let (mut out, mut len) = (null_mut(), 0);
-        // SAFETY: `db` is open, and reading it is guarded by the library's lock.
+        // SAFETY: `db` is open, and reading it is guarded by its lock.
         unsafe {
             sys::dbspmini_view_bytes(self.db.as_ptr(), &mut out, &mut len);
             take_rows(out, len)

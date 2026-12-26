@@ -16,6 +16,7 @@ extern void lean_initialize_thread(void);
 extern void lean_finalize_thread(void);
 
 struct dbspmini {
+  pthread_mutex_t lock; /* held while anything reachable from session is used */
   lean_object *session;
   char *columns;
 };
@@ -32,10 +33,12 @@ static void *grab(size_t n) {
 }
 
 /* ---- Entering Lean ----
- * Lean objects here use unsynchronised reference counts, so one lock covers
- * every use of them. */
+ * Lean objects here use unsynchronised reference counts, so even reading one
+ * needs a lock. Each query has its own, because queries share no such objects:
+ * everything passed in or out is copied, and what they do share, the constants of
+ * the compiled code, is not counted. Lean builds some constants on first use, and
+ * does that under a lock of its own. */
 
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static pthread_key_t registered;
 
@@ -56,16 +59,20 @@ static void init(void) {
   if (pthread_key_create(&registered, leave_thread)) die("cannot create a thread key");
 }
 
-static void enter(void) {
+static void enter_thread(void) {
   pthread_once(&once, init);
-  pthread_mutex_lock(&lock);
   if (!pthread_getspecific(registered)) {
     lean_initialize_thread();
     pthread_setspecific(registered, &registered);
   }
 }
 
-static void leave(void) { pthread_mutex_unlock(&lock); }
+static void enter(dbspmini *db) {
+  enter_thread();
+  if (pthread_mutex_lock(&db->lock)) die("cannot lock a query");
+}
+
+static void leave(dbspmini *db) { pthread_mutex_unlock(&db->lock); }
 
 static char *copy_string(lean_object *s) {
   size_t n = lean_string_size(s); /* includes the final NUL */
@@ -94,10 +101,11 @@ void dbspmini_free(void *p) { free(p); }
 
 dbspmini *dbspmini_open(const char *query, char **error) {
   dbspmini *db = NULL;
-  enter();
+  enter_thread(); /* no lock: nobody else can see these objects yet */
   lean_object *r = dbspmini_lean_open(lean_mk_string(query));
   if (lean_obj_tag(r) == 1) {
     db = grab(sizeof *db);
+    if (pthread_mutex_init(&db->lock, NULL)) die("cannot create a lock");
     db->session = lean_ctor_get(r, 0);
     lean_inc(db->session);
     lean_inc(db->session);
@@ -108,15 +116,15 @@ dbspmini *dbspmini_open(const char *query, char **error) {
     *error = copy_string(lean_ctor_get(r, 0));
   }
   lean_dec(r);
-  leave();
   return db;
 }
 
 void dbspmini_close(dbspmini *db) {
   if (!db) return;
-  enter();
+  enter(db);
   lean_dec(db->session);
-  leave();
+  leave(db);
+  pthread_mutex_destroy(&db->lock);
   free(db->columns);
   free(db);
 }
@@ -125,7 +133,7 @@ const char *dbspmini_columns(const dbspmini *db) { return db->columns; }
 
 int dbspmini_push_bytes(dbspmini *db, const uint8_t *change, size_t len,
                         uint8_t **out, size_t *out_len, char **error) {
-  enter();
+  enter(db);
   lean_object *bytes = lean_alloc_sarray(1, len, len);
   if (len) memcpy(lean_sarray_cptr(bytes), change, len);
   lean_object *pair = dbspmini_lean_push(db->session, bytes);
@@ -139,17 +147,17 @@ int dbspmini_push_bytes(dbspmini *db, const uint8_t *change, size_t len,
   if (ok) *out = copy_bytes(lean_ctor_get(res, 0), out_len);
   else if (error) *error = copy_string(lean_ctor_get(res, 0));
   lean_dec(res);
-  leave();
+  leave(db);
   return ok ? 0 : -1;
 }
 
 void dbspmini_view_bytes(dbspmini *db, uint8_t **out, size_t *out_len) {
-  enter();
+  enter(db);
   lean_inc(db->session);
   lean_object *b = dbspmini_lean_view(db->session);
   *out = copy_bytes(b, out_len);
   lean_dec(b);
-  leave();
+  leave(db);
 }
 
 /* ---- Building changes ---- */

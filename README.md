@@ -191,7 +191,9 @@ Smallest value of a group, always deleting the current smallest:
 ## Limits
 
 - Recursion covers reachability only, not shortest paths or arbitrary recursive rules.
-- It runs on one thread, in memory. Nothing is saved to disk.
+- One query uses one core. Separate queries run in parallel from Rust and C, but gain
+  little from threads in Python.
+- Everything is in memory. Nothing is saved to disk.
 - The bindings run on macOS 15 or later on Apple silicon, and on Linux with glibc 2.34
   or later (such as Ubuntu 22.04) on x86-64 and ARM. Not on Intel Macs or Windows.
 - On Linux they need Lean's whole shared runtime, a file of about 250 MB. The Python

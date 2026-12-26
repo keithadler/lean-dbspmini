@@ -3,7 +3,8 @@
  * Open a query, push changes, and get back exactly the rows that changed.
  * See bindings/README.md for the query text.
  *
- * Any thread may call any function. Calls into the engine run one at a time.
+ * Any thread may call any function. Different queries run at the same time; calls
+ * on the same query take turns.
  * A single dbspmini must not be closed while another thread is using it, and a
  * dbspmini_change or dbspmini_rows belongs to one thread at a time.
  * Running out of memory inside the engine ends the process. */

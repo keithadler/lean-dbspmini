@@ -108,7 +108,8 @@ is short enough to read.
   Rust, and `DBSPMINI_BIGINT` in C.
 - Deleting a row that is not there gives it a negative count, to be cancelled by a
   later insert.
-- Calls may come from any thread, but the engine runs one at a time.
+- Calls may come from any thread. Different queries run at the same time; calls on
+  the same query take turns.
 - There are no floating-point or null values.
 - If memory runs out inside the engine, the process ends.
 
@@ -127,6 +128,25 @@ Revenue per region, one order changed, on Apple silicon (`bench.py` and
 Loading is still the weak point: the first load is many times slower than computing
 the answer once by hand. Load many rows in one `push` rather than one at a time,
 and rows of the same table together.
+
+## Threads
+
+Each query has its own lock, so threads that each run their own query do not wait for
+each other. From Rust on an Apple silicon Mac with 8 fast cores, each thread
+loading 100,000 orders and then changing one at a time:
+
+| threads | changes per second | loads per second |
+|---:|---:|---:|
+| 1 | 280,000 | 12 |
+| 2 | 470,000 | 26 |
+| 4 | 910,000 | 46 |
+| 8 | 1,390,000 | 69 |
+
+Python gains little from threads, because it runs its own part of the work, packing
+and unpacking rows, one thread at a time. Use several processes there. One query never
+uses more than one core.
+
+Run it with `cargo run --release --example parallel` in `bindings/rust`.
 
 ## Platforms and licences
 
