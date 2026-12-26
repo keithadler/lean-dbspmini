@@ -46,14 +46,14 @@ PYTHONPATH=bindings/python python3
 Then paste the example above. Rust, C and the full query language are covered in the
 [bindings guide](bindings/README.md).
 
-**Lean**: add the library to your `lakefile.toml`, with the path to this folder, and
-use the Lean version in [`lean-toolchain`](lean-toolchain). It has no other
-dependencies.
+**Lean**: add the library to your `lakefile.toml` and use the Lean version in
+[`lean-toolchain`](lean-toolchain). It has no other dependencies.
 
 ```toml
 [[require]]
 name = "lean-dbspmini"
-path = "../lean-dbspmini"
+git = "https://github.com/keithadler/lean-dbspmini"
+rev = "main"
 ```
 
 ```lean
@@ -192,8 +192,10 @@ Smallest value of a group, always deleting the current smallest:
 
 - Recursion covers reachability only, not shortest paths or arbitrary recursive rules.
 - It runs on one thread, in memory. Nothing is saved to disk.
-- The bindings have only been run on macOS on Apple silicon. There is an untested
-  Linux build, and no Windows support.
+- The bindings run on macOS 15 or later on Apple silicon, and on Linux with glibc 2.34
+  or later (such as Ubuntu 22.04) on x86-64 and ARM. Not on Intel Macs or Windows.
+- On Linux they need Lean's whole shared runtime, a file of about 250 MB. The Python
+  package is about 60 MB to download there, and under 1 MB on a Mac.
 - It has not been compared with Feldera or Differential Dataflow, which are mature
   systems built for far larger workloads.
 - This is version 0.1. Names may still change.
@@ -231,5 +233,5 @@ authors or Feldera.
 ## License
 
 Copyright 2026 Keith Adler. Licensed under the [Apache License 2.0](LICENSE). The
-library built for other languages also contains GMP, under the LGPL; see the
+library built for other languages also comes with GMP, under the LGPL; see the
 [bindings guide](bindings/README.md#platforms-and-licences) before distributing it.

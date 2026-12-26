@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-14]
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -33,9 +33,11 @@ jobs:
         working-directory: bindings/python
         run: |
           pip install auditwheel patchelf
+          ls -lh ../lib dist
           auditwheel show dist/*.whl
           auditwheel repair -w repaired dist/*.whl
           rm dist/*.whl && mv repaired/*.whl dist/
+          ls -lh dist && unzip -l dist/*.whl
       - uses: actions/upload-artifact@v4
         with:
           name: wheel-${{ matrix.os }}
@@ -52,8 +54,8 @@ jobs:
           - { os: ubuntu-24.04, wheel: ubuntu-22.04, python: "3.9" }
           - { os: ubuntu-24.04, wheel: ubuntu-22.04, python: "3.13" }
           - { os: ubuntu-24.04-arm, wheel: ubuntu-22.04-arm, python: "3.13" }
-          - { os: macos-14, wheel: macos-14, python: "3.13" }
-          - { os: macos-15, wheel: macos-14, python: "3.13" }
+          - { os: macos-15, wheel: macos-15, python: "3.13" }
+          - { os: macos-26, wheel: macos-15, python: "3.13" }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

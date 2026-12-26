@@ -129,9 +129,21 @@ and rows of the same table together.
 
 ## Platforms and licences
 
-Tested on macOS on Apple silicon. `build.sh` has a Linux branch that has not been
-run yet. Windows is not supported.
+Every push is built and tested on these systems, and the Python package is then
+installed and tested on machines without Lean.
 
-The library contains Lean's runtime (Apache-2.0) and GMP (LGPL-3.0). If you
+| | Runs on | Files to ship | Python package |
+|---|---|---|---:|
+| macOS, Apple silicon | macOS 15 or later | `libdbspmini.dylib` (3.3 MB) | 0.8 MB |
+| Linux, x86-64 and ARM | glibc 2.34 or later: Ubuntu 22.04, Debian 12, RHEL 9 | `libdbspmini.so` (0.5 MB) and `libleanshared.so` (about 250 MB) | about 60 MB |
+
+On Linux keep the two files in the same folder. Lean's small static runtime is
+compiled for programs only and is not safe inside a shared library there. Intel Macs
+and Windows are not supported.
+
+To build the Python package, run `bindings/build.sh`, then
+`python -m build --wheel` in `bindings/python`.
+
+The library comes with Lean's runtime (Apache-2.0) and GMP (LGPL-3.0). If you
 distribute the built library, their terms apply to it as well; Lean's `LICENSES`
 file lists everything its runtime includes.

@@ -1,10 +1,11 @@
 #!/bin/sh
-# Builds bindings/lib/libdbspmini.{dylib,so}: the proved engine, the Lean
-# runtime and the C interface in one file. Users of the library need no Lean.
+# Builds bindings/lib/libdbspmini.{dylib,so}: the proved engine and the C
+# interface. Users of the library need no Lean. On macOS Lean's runtime is inside
+# it; on Linux the runtime is the file libleanshared.so, which must stay next to it.
 set -eu
 cd "$(dirname "$0")/.."
-# The oldest macOS the library runs on, and the oldest it is tested on.
-export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+# The oldest macOS the library runs on: the parts that come with Lean need it.
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
 lake build DBSPmini:static DBSPminiFFI:static
 out=bindings/lib
 lean=$(lake env lean --print-prefix)
@@ -24,8 +25,13 @@ case "$(uname -s)" in
   Linux)
     lib=libdbspmini.so
     { echo "{ global:"; for s in $symbols; do echo "dbspmini_$s;"; done; echo "local: *; };"; } > "$out/exports"
-    link="-Wl,--version-script=$out/exports -Wl,-soname,$lib -Wl,--gc-sections
-      -Wl,--start-group -lInit -lStd -lleanrt -lcadical -lgmp -luv -Wl,--end-group -lc++ -lc++abi -lm -ldl -pthread" ;;
+    # Lean's static runtime cannot be used here. It is compiled for programs only:
+    # its thread-local variables use the "local exec" model, which is wrong in a
+    # shared library. On ARM the linker does not even report that.
+    rm -f "$out/libleanshared.so"
+    cp "$lean/lib/lean/libleanshared.so" "$out/"
+    link="-Wl,--version-script=$out/exports -Wl,-soname,$lib -Wl,--gc-sections -Wl,-z,defs
+      -Wl,-rpath,\$ORIGIN -L$out -lleanshared -lm -ldl -pthread" ;;
   *) echo "unsupported system: $(uname -s)" >&2; exit 1 ;;
 esac
 # shellcheck disable=SC2086

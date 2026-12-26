@@ -12,16 +12,18 @@ from setuptools.command.build_py import build_py
 
 here = Path(__file__).resolve().parent
 lib = here.parent / "lib"
-name = "libdbspmini.dylib" if sys.platform == "darwin" else "libdbspmini.so"
+# On Linux, Lean's runtime is a file of its own.
+names = ["libdbspmini.dylib"] if sys.platform == "darwin" else ["libdbspmini.so", "libleanshared.so"]
 
 
 class BuildWithLibrary(build_py):
     def run(self):
         super().run()
-        if not (lib / name).exists():
-            raise SystemExit(f"{lib / name} is missing: run bindings/build.sh first")
         package = Path(self.build_lib, "dbspmini")
-        shutil.copy2(lib / name, package)
+        for name in names:
+            if not (lib / name).exists():
+                raise SystemExit(f"{lib / name} is missing: run bindings/build.sh first")
+            shutil.copy2(lib / name, package)
         licenses = package / "licenses"
         licenses.mkdir(exist_ok=True)
         shutil.copy2(here.parents[1] / "LICENSE", licenses / "LICENSE")

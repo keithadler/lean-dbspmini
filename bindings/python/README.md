@@ -21,7 +21,7 @@ are tested.
 
 ## Licences
 
-dbspmini is licensed under Apache-2.0. The compiled library inside this package also
+dbspmini is licensed under Apache-2.0. The compiled code inside this package also
 contains Lean's runtime and the libraries it uses, among them GMP, which is under
 LGPL-3.0. Their licences are in the package's `licenses` folder. To use a modified
 GMP, rebuild the library from source with `bindings/build.sh` and point `DBSPMINI_LIB`
