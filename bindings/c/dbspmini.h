@@ -33,7 +33,8 @@ void dbspmini_free(void *p);
 
 /* Like dbspmini_open, but keeps the query's input in a file, which is created if it
  * does not exist. If it does, the query starts with what is in it. Any query over
- * the same tables can open the file, one at a time.
+ * the same tables can open the file, one at a time. Initializing an empty file
+ * and compacting a journal require a single hard link. Symbolic links are fine.
  *
  * If `sync` is not 0, a push returns only when its change is on the disk. If it is
  * 0, pushes are much faster and a crash of the program loses nothing, but a crash of

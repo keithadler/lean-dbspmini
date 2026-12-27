@@ -233,29 +233,42 @@ static int read_all(journal *j, uint64_t size, int opening, journal_reader *read
   return 0;
 }
 
+enum file_use { KEEP_FILE, REPLACE_FILE };
+
 /* A lock stays with the open file even if its name is reused. A write at
  * the old end could also overwrite new bytes or leave a hole after truncation. */
-static int check_target(journal *j) {
+static int check_target(journal *j, enum file_use use) {
   struct stat named;
   if (lstat(j->path, &named) == 0) {
     if (named.st_dev == j->device && named.st_ino == j->inode &&
-        (uint64_t)named.st_size == j->end) return 0;
+        (uint64_t)named.st_size == j->end) {
+      /* rename replaces just one name. Other hard links would keep the old
+       * contents and lose the lock. Appends still work through either name. */
+      if (use == REPLACE_FILE && named.st_nlink > 1) {
+        errno = EMLINK;
+        return -1;
+      }
+      return 0;
+    }
     errno = ESTALE;
   }
   j->broken = 1;
   return -1;
 }
 
-static int usable(journal *j, char **error) {
+static int usable(journal *j, enum file_use use, char **error) {
   if (j->owner != getpid())
     return fail(error, "'%s' belongs to the process that opened it, not to its fork", j->path);
   if (j->broken) return fail(error, "cannot save to '%s'; open it again", j->path);
-  if (check_target(j)) return fail(error, "cannot save to '%s': %s", j->path, strerror(errno));
+  if (check_target(j, use)) {
+    if (errno == EMLINK) return fail(error, "cannot replace '%s': multiple hard links", j->path);
+    return fail(error, "cannot save to '%s': %s", j->path, strerror(errno));
+  }
   return 0;
 }
 
 int journal_each(journal *j, journal_reader *reader, void *ctx, char **error) {
-  if (usable(j, error)) return -1;
+  if (usable(j, REPLACE_FILE, error)) return -1;
   return read_all(j, j->end, 0, reader, ctx, error);
 }
 
@@ -273,12 +286,12 @@ static int sync_checked(journal *j, char **error) {
 }
 
 int journal_sync(journal *j, char **error) {
-  if (usable(j, error)) return -1;
+  if (usable(j, KEEP_FILE, error)) return -1;
   return sync_checked(j, error);
 }
 
 int journal_append(journal *j, const uint8_t *change, size_t len, char **error) {
-  if (usable(j, error)) return -1;
+  if (usable(j, KEEP_FILE, error)) return -1;
   if (!len) return 0;
   uint8_t *r = grab(RECORD_HEADER + len);
   put_header(r, change, len, j->end, j->synced);
@@ -311,7 +324,7 @@ static int check_name(int fd, const char *path, struct stat *held) {
 }
 
 int journal_replace(journal *j, const uint8_t *change, size_t len, char **error) {
-  if (usable(j, error)) return -1;
+  if (usable(j, REPLACE_FILE, error)) return -1;
   struct stat old, replacement;
   size_t tables = strlen(j->tables), start = FILE_HEADER + tables;
   uint8_t *h = grab(start + RECORD_HEADER);
@@ -333,7 +346,7 @@ int journal_replace(journal *j, const uint8_t *change, size_t len, char **error)
   if (fd < 0 || fstat(j->fd, &old) || lock_file(fd) ||
       write_at(fd, h, head, 0) || write_at(fd, change, len, head) ||
       write_at(fd, marker, tail, end) || fchmod(fd, old.st_mode & 0777) || flush(fd) ||
-      check_name(fd, temporary, &replacement) || check_target(j) ||
+      check_name(fd, temporary, &replacement) || check_target(j, REPLACE_FILE) ||
       rename(temporary, j->path)) {
     int e = errno;
     free(h);
@@ -439,8 +452,8 @@ journal *journal_open(const char *path, const char *tables, int sync, journal_re
   j->owner = getpid();
   j->sync = sync;
   j->tables = join(tables, "");
-  /* Without links, so that replacing the file keeps them, and absolute, so that
-   * changing the working folder does not matter. */
+  /* Resolve symbolic links and keep an absolute path so that compaction
+   * preserves the links even after a change of working directory. */
   j->path = realpath(path, NULL);
   if (!j->path) {
     fail(error, "cannot open '%s': %s", path, strerror(errno));

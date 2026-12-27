@@ -224,6 +224,38 @@ class Files(Saving):
             t.where(col("nope") == 1).start(self.path)
         self.assertFalse(self.path.exists(), "a refused query must not create a file")
 
+    def test_compaction_preserves_hard_links(self):
+        alias = self.folder / "alias"
+        self.write([("a", 1)])
+        with t.start(self.path, sync=False) as live:
+            os.link(self.path, alias)  # Link count can change after open.
+            before = self.path.read_bytes()
+            with self.assertRaisesRegex(Error, "hard links"):
+                live.compact()
+            self.assertTrue(alias.samefile(self.path))
+            self.assertEqual(alias.read_bytes(), before)
+            with self.assertRaisesRegex(Error, "already open"):
+                t.start(alias)
+            live.push(insert={t: [("b", 2)]})
+            live.sync()
+        with t.start(alias) as live:
+            self.assertEqual(live.rows(), {("a", 1): 1, ("b", 2): 1})
+        alias.unlink()
+        with t.start(self.path) as live:
+            live.compact()
+        self.assertEqual(self.rows(), {("a", 1): 1, ("b", 2): 1})
+        self.assertEqual(list(self.folder.iterdir()), [self.path])
+
+    def test_empty_hard_links_are_not_split(self):
+        alias = self.folder / "alias"
+        self.path.touch()
+        os.link(self.path, alias)
+        with self.assertRaisesRegex(Error, "hard links"):
+            t.start(alias)
+        self.assertTrue(alias.samefile(self.path))
+        self.assertEqual(self.path.read_bytes(), b"")
+        self.assertEqual(set(self.folder.iterdir()), {self.path, alias})
+
     def test_links_and_permissions_survive(self):
         real = self.folder / "real ü"
         self.path.symlink_to(real)

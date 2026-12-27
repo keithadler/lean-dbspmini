@@ -197,6 +197,10 @@ many, so push rows together.
   intact. An interrupted write may also leave a temporary snapshot beside it
   (for example, `data.dbsp.abc123`). Reopening ignores these files.
   Only remove a leftover once you know it belongs to the interrupted write.
+- Use a symbolic link if a journal needs another name. Compaction and
+  initialization of an empty file replace one directory entry. The engine
+  refuses these operations on files with multiple hard links to keep the
+  names from diverging. An existing journal still accepts pushes and syncs.
 - Leave the file and its directory alone while open. Before a push, sync or
   compaction, the engine checks that the path still names the same file with the
   expected length. If the check fails, saving stops until you reopen the file.
