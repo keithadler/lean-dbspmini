@@ -35,6 +35,19 @@ class Basics(unittest.TestCase):
         live.push(delete={edges: [(0, 1)]})
         self.assertEqual(live.rows(), {("x", 0): 1})
 
+    def test_cycle_at_rank_boundary(self):
+        """Cut the only path to a cycle just before, across and after 8-bit wraparound."""
+        for a in (254, 255, 256, 511):
+            with self.subTest(cycle=(a, a + 1)), starts.reach(edges).start() as live:
+                # The chain gives node i rank i. The last edge points back to a.
+                chain = [(i, i + 1) for i in range(a + 1)]
+                live.push(insert={starts: [("x", 0)], edges: chain + [(a + 1, a)]})
+                self.assertEqual(live.rows(), {("x", i): 1 for i in range(a + 2)})
+
+                delta = live.push(delete={edges: [(a - 1, a)]})
+                self.assertCountEqual(delta, [(("x", a), -1), (("x", a + 1), -1)])
+                self.assertEqual(live.rows(), {("x", i): 1 for i in range(a)})
+
     def test_expressions(self):
         t = table("t", a=int, b=int, s=str, f=bool)
         q = t.where(((col("a") > 1) & ~col("f")) | (col("s") == 'q"\\\n(')).select(

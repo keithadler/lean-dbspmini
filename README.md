@@ -234,6 +234,45 @@ uses no `sorry`, custom axioms or `unsafe`. A proof can still capture the wrong
 business rule. The [SQLite comparison](bindings/python/tests/test_sqlite.py)
 checks 15 queries after each of 1,000 random changes against an independent implementation.
 
+### A deliberate rank bug the fuzz tests missed
+
+Can two nodes keep each other reachable after losing their only path from a
+seed? The engine assigns each reached row a natural-number rank. A row needs
+a seed or a predecessor of **strictly lower rank**. Following that support
+backward must eventually lead to a seed.
+
+In a mutation test on [commit `d0da213`](https://github.com/keithadler/lean-dbspmini/tree/d0da213ca3475eeaab88dfe671cb72912c36ae41),
+we deliberately changed one comparison in [`Graph.supported`](DBSPmini/Reach.lean)
+in an isolated copy. The original comparison appears on the first line.
+
+```diff
+-    | some m => m < n
++    | some m => m.toUInt8 < n.toUInt8
+```
+
+**Lean rejected the change** in [`supported_iff`](DBSPmini/ReachProof.lean).
+To run the faulty copy, we bypassed only that lemma with `sorry` and skipped
+the axiom audit. All 11,000 randomized reachability updates in the existing
+[Lean tests](Tests/Main.lean) passed. They used just five node IDs.
+
+```text
+seed 0 → 1 → … → 254 → 255 ⇄ 256
+```
+
+Cut the edge from 254 to 255. The original engine removes both 255 and 256.
+In the faulty copy, rank 256 wraps to 0 during comparison. Node 255 accepts
+256 as support, and both nodes stay in the result.
+
+The [regression test](bindings/python/tests/test_live.py) checks both the
+reported removals and the remaining rows at four depths. The faulty copy
+failed at 255 ⇄ 256 and 511 ⇄ 512. Run it against the current engine from
+the repository root.
+
+```sh
+bindings/build.sh
+(cd bindings/python && python3 -m unittest tests.test_live.Basics.test_cycle_at_rank_boundary)
+```
+
 ## Try it in Python
 
 From the repository, run `bindings/build.sh` and then
