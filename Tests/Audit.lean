@@ -45,3 +45,5 @@ import DBSPminiFFI
 #guard_msgs in #print axioms DBSPmini.FFI.Session.reopen_correct
 /-- info: 'DBSPmini.FFI.Session.snapshot_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms DBSPmini.FFI.Session.snapshot_correct
+/-- info: 'DBSPmini.FFI.Wire.decodeSaved_of_decode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms DBSPmini.FFI.Wire.decodeSaved_of_decode

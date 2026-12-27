@@ -69,12 +69,16 @@ of all others as one change. -/
 /-- The sum of the changes in a file: each row once, with its count. -/
 abbrev Total := Trace (Nat × Row)
 
+@[export dbspmini_lean_decode_saved]
+def decodeSavedBytes (s : Session) (b : ByteArray) : Except String Input :=
+  Wire.decodeSaved s.tables b
+
 @[export dbspmini_lean_total]
 def emptyTotal (_ : Unit) : Total := ∅
 
 @[export dbspmini_lean_total_add]
 def addBytes (s : Session) (t : Total) (b : ByteArray) : Except String Total :=
-  (Wire.decode s.tables b).map t.addBatch
+  (decodeSavedBytes s b).map t.addBatch
 
 @[export dbspmini_lean_total_input]
 def totalInput (t : Total) : Input := t.toBatch

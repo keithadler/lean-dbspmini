@@ -12,6 +12,7 @@ import warnings
 from pathlib import Path
 
 from dbspmini import Error, col, table
+from dbspmini._engine import _runs
 
 t = table("t", k=str, v=int)
 total = t.group_by("k").sum("v")
@@ -54,6 +55,39 @@ class Basics(Saving):
                 self.assertEqual(live.rows(), before)
         # Another query over the same tables.
         self.assertEqual(self.rows(), {("é\0", 2**80): 1, ("gone", 1): -1})
+
+    def test_boolean_bytes_are_checked_before_saving(self):
+        flags = table("flags", enabled=bool)
+        batch = b"".join(_runs(flags, [(False,), (True,)], 1))
+        with flags.start(self.path, sync=False) as live:
+            before = self.path.read_bytes()
+            for byte in range(2, 256):
+                with self.assertRaisesRegex(Error, "boolean", msg=str(byte)):
+                    live._push(batch[:-1] + bytes([byte]))
+            with self.assertRaisesRegex(Error, "ends early"):
+                live._push(batch[:-1])
+            self.assertEqual(live.rows(), {})
+            self.assertEqual(self.path.read_bytes(), before)
+            live._push(batch)
+        self.assertEqual(self.rows(flags), {(False,): 1, (True,): 1})
+
+    def test_replay_legacy_booleans(self):
+        # Written by 1a11e13 using raw boolean bytes 2 and 255 in separate pushes.
+        # Reopening decodes the first record separately from subsequent records.
+        flags = table("flags", enabled=bool)
+        self.path.write_bytes(bytes.fromhex(
+            "444253504d494e49010000001c0000000c9e3315287461626c6520666c616773"
+            "2028656e61626c656420626f6f6c29291c000000000000003000000000000000"
+            "300000000000000065c1508aa3bb075505000000666c61677301000000010000"
+            "0000010000000000000002021c000000000000006c000000000000006c000000"
+            "00000000c44f5c491a0edada05000000666c6167730100000001000000000100"
+            "00000000000002ff"
+        ))
+        with flags.start(self.path) as live:
+            self.assertEqual(live.rows(), {(True,): 2})
+            live.compact()
+            live.push(insert={flags: [(False,)]})
+        self.assertEqual(self.rows(flags), {(True,): 2, (False,): 1})
 
     def test_large_result_after_commit(self):
         # Each input fits Python's default decimal conversion limit. Their

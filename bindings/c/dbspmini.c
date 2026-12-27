@@ -8,6 +8,7 @@
 
 /* The compiled Lean functions. Each takes ownership of its arguments. */
 extern lean_object *dbspmini_lean_open(lean_object *);
+extern lean_object *dbspmini_lean_decode_saved(lean_object *, lean_object *);
 extern lean_object *dbspmini_lean_decode(lean_object *, lean_object *);
 extern lean_object *dbspmini_lean_apply(lean_object *, lean_object *);
 extern lean_object *dbspmini_lean_tables(lean_object *);
@@ -166,7 +167,7 @@ static int add_change(void *ctx, const uint8_t *change, size_t len, char **error
   if (s->apply_first) {
     s->apply_first = 0;
     lean_inc(s->db->session);
-    lean_object *d = result(dbspmini_lean_decode(s->db->session, to_bytes(change, len)), error);
+    lean_object *d = result(dbspmini_lean_decode_saved(s->db->session, to_bytes(change, len)), error);
     if (!d) return -1;
     lean_dec(apply(s->db, d));
     return 0;

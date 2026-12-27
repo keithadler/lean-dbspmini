@@ -102,7 +102,8 @@ uint32_t dbspmini_width(const dbspmini_rows *r);
 dbspmini_value dbspmini_cell(const dbspmini_rows *r, uint32_t i);
 
 /* ---- Raw bytes, for other language bindings ----
- * The encoding is described in DBSPminiFFI/Wire.lean. Release *out with
+ * The encoding is described in DBSPminiFFI/Wire.lean. Boolean payloads
+ * must be 0 or 1. Any other byte rejects the entire change. Release *out with
  * dbspmini_free. */
 int dbspmini_push_bytes(dbspmini *db, const uint8_t *change, size_t len,
                         uint8_t **out, size_t *out_len, char **error);
