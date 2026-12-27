@@ -234,6 +234,22 @@ uses no `sorry`, custom axioms or `unsafe`. A proof can still capture the wrong
 business rule. The [SQLite comparison](bindings/python/tests/test_sqlite.py)
 checks 15 queries after each of 1,000 random changes against an independent implementation.
 
+### Input validation and journal replay
+
+The raw byte interface accepts only `0` (false) and `1` (true) for a boolean.
+If even one row contains another boolean byte, the engine rejects the entire
+batch before changing the view or writing to the journal.
+
+Older journals remain readable. During replay, the engine preserves the old
+meaning of any nonzero boolean byte as true. The next `compact()` writes
+booleans as `0` or `1`. [Regression tests](bindings/python/tests/test_save.py)
+cover all 254 invalid bytes and replay of a journal from an earlier build.
+
+Lean proves that for the same table schema, every batch accepted by the
+current decoder produces exactly the same rows and counts when the replay
+decoder reads those bytes. This [replay guarantee](DBSPminiFFI/Wire.lean)
+(`Wire.decodeSaved_of_decode`) assumes the bytes reach the decoder unchanged.
+
 ### A deliberate rank bug the fuzz tests missed
 
 Can two nodes keep each other reachable after losing their only path from a
