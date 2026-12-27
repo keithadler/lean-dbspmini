@@ -125,6 +125,10 @@ static int flush(int fd) {
 #ifdef F_FULLFSYNC
   do r = fcntl(fd, F_FULLFSYNC); while (r < 0 && errno == EINTR);
   if (r == 0) return 0;
+  /* Fall back only when the filesystem lacks full flush support. Retrying
+   * after a writeback error can report success for data that was lost. */
+  if (errno != ENOTSUP && errno != EOPNOTSUPP && errno != EINVAL && errno != ENOTTY)
+    return -1;
 #endif
   do r = fsync(fd); while (r < 0 && errno == EINTR);
   return r;

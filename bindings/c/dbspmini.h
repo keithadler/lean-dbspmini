@@ -84,7 +84,9 @@ typedef struct dbspmini_rows dbspmini_rows;
 
 /* Apply a change, all of it or none of it. On success returns 0 and, if `out`
  * is not NULL, sets *out to the rows of the result that changed. On failure
- * returns -1, leaves db as it was, and sets *error as dbspmini_open does. */
+ * returns -1, leaves the in-memory view unchanged, and sets *error as
+ * dbspmini_open does. After a journal flush failure, reopen and inspect the
+ * saved state before retrying because the write may already be present. */
 int dbspmini_push(dbspmini *db, const dbspmini_change *c, dbspmini_rows **out, char **error);
 /* The whole current result, in no particular order. */
 dbspmini_rows *dbspmini_view(dbspmini *db);

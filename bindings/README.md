@@ -166,10 +166,11 @@ and rows of the same table together.
 | wait for the disk | `live.sync()` | `live.sync()` | `dbspmini_sync` |
 | shrink the file | `live.compact()` | `live.compact()` | `dbspmini_compact` |
 
-**What a crash can lose.** With `sync` on, nothing: `push` returns when the change is on
-the disk. With `sync` off, a crash of the program loses nothing, and a crash of the whole
-computer can lose the last changes, but none from before the last `sync()`. A file never
-holds half a change, or a later change without the earlier ones.
+**What a crash can lose.** With `sync` on, each successful push waits for a
+disk flush. With `sync` off, acknowledged changes survive a program crash, but a
+power failure can lose changes since the last successful `sync()`. Both modes
+rely on the filesystem and device honoring flushes. Recovery keeps a prefix
+of whole changes.
 
 **What your program can lose.** The change a push returns is reported once and is not
 saved. If the program stops after the push returns and before it has used that change, the
@@ -209,8 +210,12 @@ many, so push rows together.
   snapshot to protect it before the next push. Older snapshots lack this protection
   until compacted again. Truncation that removes the confirming header can still
   look like an interrupted write.
-- If the disk is full, the push fails and has no effect. If the disk reports an error
-  while flushing, the query stops accepting changes until you open the file again.
+- A failed append that rolls back leaves the file unchanged. If flushing the
+  journal fails, the last write may already be present. The query stops accepting
+  changes. Close it, reopen it and check the saved state before retrying.
+- On macOS the engine requests a full device flush. If the filesystem does not
+  support it, the engine falls back to `fsync`, which may leave data in the
+  device cache. A reported I/O failure stops the save.
 - After a fork, only the process that opened a file can change it.
 - Use a local disk. Locks and flushes are not reliable on every network drive.
 

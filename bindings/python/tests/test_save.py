@@ -207,6 +207,13 @@ class Files(Saving):
                 other.start(self.path)
         self.assertEqual(self.path.read_bytes(), content)
 
+    def test_non_utf8_path_preserves_engine_error(self):
+        path = os.fsencode(self.folder) + b"/missing/\xff"
+        with self.assertRaises(Error) as caught:
+            t.start(path)
+        self.assertIn("cannot open", str(caught.exception))
+        self.assertIn(r"/missing/\xff", str(caught.exception))
+
     def test_bad_paths(self):
         for bad in (self.folder, self.folder / "no" / "such"):
             with self.assertRaisesRegex(Error, "directory"):

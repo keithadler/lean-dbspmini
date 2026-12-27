@@ -60,15 +60,18 @@ _lib = _load()
 
 
 def _take_error(p: ctypes.c_void_p) -> Error:
-    msg = ctypes.string_at(p).decode()
-    _lib.dbspmini_free(p)
-    return Error(msg)
+    # A Unix path in the diagnostic can contain arbitrary non-UTF-8 bytes.
+    try:
+        return Error(ctypes.string_at(p).decode(errors="backslashreplace"))
+    finally:
+        _lib.dbspmini_free(p)
 
 
 def _take_bytes(p: ctypes.c_void_p, n: ctypes.c_size_t) -> bytes:
-    b = ctypes.string_at(p, n.value)
-    _lib.dbspmini_free(p)
-    return b
+    try:
+        return ctypes.string_at(p, n.value)
+    finally:
+        _lib.dbspmini_free(p)
 
 
 def _text(s: str) -> bytes:
