@@ -7,6 +7,7 @@ The first version.
 - **Queries:** filter, map, join, union, minus, distinct, count, sum, average, min and max
   per group, and reachability, all proved to agree with recomputing from scratch. (`average`
   is in the Lean library only.)
+- **Example:** a box office in Lean, proved never to sell a seat twice.
 - **Languages:** Lean 4, and Python, Rust and C through one library.
 - **Saving to a file** that survives crashes, from Python, Rust and C.
 - **Parallel queries:** each has its own lock.
