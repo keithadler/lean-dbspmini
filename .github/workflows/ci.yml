@@ -20,6 +20,8 @@ jobs:
           test: true
       - name: Check revenue by region after each benchmark update
         run: lake env lean Tests/Regions.lean
+      - name: Run the box office example and check who got each seat
+        run: lake exe seats
       - name: Test the C, Python and Rust bindings
         run: bindings/test.sh
       - name: Verify Cargo package and build Rust starter

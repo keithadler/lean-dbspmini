@@ -234,6 +234,18 @@ uses no `sorry`, custom axioms or `unsafe`. A proof can still capture the wrong
 business rule. The [SQLite comparison](bindings/python/tests/test_sqlite.py)
 checks 15 queries after each of 1,000 random changes against an independent implementation.
 
+### Example: a box office that cannot sell a seat twice
+
+[`Examples/Seats.lean`](Examples/Seats.lean) grants a seat only if the live view of
+free seats contains it. Lean proves the following for any list of requests, in any order.
+
+- No seat is sold twice (`no_seat_sold_twice`).
+- A request is granted exactly when the seat is on sale and still unsold (`reserve_iff`).
+- The display, such as free seats per section, always matches the tickets sold (`board_correct`).
+
+Run it with `lake exe seats`. Requests must reach an office one at a time. The example
+has no holds, payments, cancellations or saving to disk, and is in Lean only.
+
 ### Input validation and journal replay
 
 The raw byte interface accepts only `0` (false) and `1` (true) for a boolean.
