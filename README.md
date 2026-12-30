@@ -366,6 +366,9 @@ def access : Query (Batch (Nat × Nat) × Batch (Nat × Nat)) (Batch (Nat × Nat
   Query.fst.reach Query.snd
 ```
 
+Sums go further than they look. [A straight-line fit](Examples/Regression.lean) that
+follows its data is one `flatMap` and one `sum`: run it with `lake exe regression`.
+
 ## Limits
 
 - Recursion covers reachability only, not shortest paths or arbitrary recursive rules.
